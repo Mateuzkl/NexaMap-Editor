@@ -61,6 +61,7 @@
 #include <wx/file.h>
 #include <wx/filedlg.h>
 #include <wx/textctrl.h>
+#include <wx/utils.h>
 #include <wx/weakref.h>
 
 #include "editor.h"
@@ -2407,13 +2408,13 @@ namespace {
 	bool IsWaterRepairCandidate(const Tile& tile) {
 		if (tile.ground) {
 			const auto id = tile.ground->getID();
-			return id >= reservedWaterSprite && id <= 4655 &&
+			return (id == 4654 || id == 4655) &&
 				tile.ground->getActionID() == 0 && tile.ground->getUniqueID() == 0;
 		}
 		const auto reserved = std::find_if(tile.items.begin(), tile.items.end(), [](const Item* item) {
 			return item->getID() == reservedWaterSprite;
 		});
-		return reserved != tile.items.end() && (*reserved)->getActionID() == 0 && (*reserved)->getUniqueID() == 0 &&
+		return reserved != tile.items.end() && (*reserved)->getAttributes().empty() &&
 			std::none_of(std::next(reserved), tile.items.end(), [](const Item* item) {
 				return item->getID() == reservedWaterSprite;
 			});
@@ -2437,57 +2438,57 @@ void MainMenuBar::OnMapRepair860Water(wxCommandEvent& WXUNUSED(event)) {
 		return;
 	}
 	// Classic workspaces report ServerID even when Mateuz provides a 1:1 OTB.
-	for (const auto id : {4654u, 4655u}) {
-		if (g_items.getItemType(id).clientID != id) {
-			g_gui.PopupDialog("Repair 8.60 Water", "The loaded item catalog does not use Mateuz Client IDs.", wxOK);
-			return;
-		}
+	const ItemType& reservedType = g_items.getItemType(reservedWaterSprite);
+	if (reservedType.clientID != reservedWaterSprite || reservedType.isGroundTile()) {
+		g_gui.PopupDialog("Repair 8.60 Water", "The loaded item catalog lacks the 8.60 reserved water sprite.", wxOK);
+		return;
 	}
-	for (auto id = firstSeaGround; id <= lastSeaGround; ++id) {
+	const auto isIdentityGround = [](uint32_t id) {
 		const ItemType& type = g_items.getItemType(id);
-		if (type.clientID != id || !type.isGroundTile()) {
-			g_gui.PopupDialog("Repair 8.60 Water", "The loaded item catalog lacks the 8.60 sea grounds.", wxOK);
-			return;
+		return type.clientID == id && type.isGroundTile();
+	};
+	for (const auto& [first, last] : { std::pair { firstSeaGround, lastSeaGround }, std::pair { 4609u, 4614u }, std::pair { 4654u, 4655u } }) {
+		for (auto id = first; id <= last; ++id) {
+			if (!isIdentityGround(id)) {
+				g_gui.PopupDialog("Repair 8.60 Water", "The loaded item catalog lacks the 8.60 water grounds.", wxOK);
+				return;
+			}
 		}
 	}
 
 	Map& map = editor->map;
 	std::map<Position, bool> candidates;
 	std::vector<Position> connected;
-	g_gui.CreateLoadBar("Finding broken sea tiles...");
-	const auto totalTiles = map.getTileCount();
-	uint64_t visited = 0;
-	for (auto it = map.begin(); it != map.end(); ++it) {
-		if (++visited % 0x8000 == 0 && totalTiles > 0) {
-			g_gui.SetLoadDone(static_cast<int32_t>(100 * visited / totalTiles));
+	{
+		wxBusyCursor busy;
+		for (auto it = map.begin(); it != map.end(); ++it) {
+			Tile* tile = (*it)->get();
+			if (!IsWaterRepairCandidate(*tile)) {
+				continue;
+			}
+			const auto position = tile->getPosition();
+			const bool touchesSea = std::any_of(waterNeighbors.begin(), waterNeighbors.end(), [&](const Position& offset) {
+				const auto neighbor = position + offset;
+				const Tile* adjacent = neighbor.isValid() ? map.getTile(neighbor) : nullptr;
+				return adjacent && IsRegularSea(adjacent->ground);
+			});
+			candidates.emplace(position, touchesSea);
+			if (touchesSea) {
+				connected.push_back(position);
+			}
 		}
-		Tile* tile = (*it)->get();
-		if (!IsWaterRepairCandidate(*tile)) {
-			continue;
-		}
-		const auto position = tile->getPosition();
-		const bool touchesSea = std::any_of(waterNeighbors.begin(), waterNeighbors.end(), [&](const Position& offset) {
-			const auto neighbor = position + offset;
-			const Tile* adjacent = neighbor.isValid() ? map.getTile(neighbor) : nullptr;
-			return adjacent && IsRegularSea(adjacent->ground);
-		});
-		candidates.emplace(position, touchesSea);
-		if (touchesSea) {
-			connected.push_back(position);
-		}
-	}
-	// A cluster of broken tiles can reach ordinary sea through other broken tiles.
-	for (size_t index = 0; index < connected.size(); ++index) {
-		const auto position = connected[index];
-		for (const auto& offset : waterNeighbors) {
-			auto next = candidates.find(position + offset);
-			if (next != candidates.end() && !next->second) {
-				next->second = true;
-				connected.push_back(next->first);
+		// A cluster can reach ordinary sea through other broken tiles.
+		for (size_t index = 0; index < connected.size(); ++index) {
+			const auto position = connected[index];
+			for (const auto& offset : waterNeighbors) {
+				auto next = candidates.find(position + offset);
+				if (next != candidates.end() && !next->second) {
+					next->second = true;
+					connected.push_back(next->first);
+				}
 			}
 		}
 	}
-	g_gui.DestroyLoadBar();
 
 	wxString preview;
 	preview << connected.size() << " connected tile(s) to repair. "
@@ -2501,9 +2502,22 @@ void MainMenuBar::OnMapRepair860Water(wxCommandEvent& WXUNUSED(event)) {
 		return;
 	}
 
-	Action* action = editor->actionQueue->createAction(ACTION_REPLACE_ITEMS);
+	if (g_gui.GetCurrentEditor() != editor) {
+		return;
+	}
+	const auto stillCandidate = [&](const Position& position) {
+		const Tile* tile = map.getTile(position);
+		return tile && IsWaterRepairCandidate(*tile);
+	};
+	if (!std::all_of(connected.begin(), connected.end(), stillCandidate)) {
+		g_gui.PopupDialog("Repair 8.60 Water", "The map changed. Scan again before applying the repair.", wxOK);
+		return;
+	}
+
+	auto action = std::unique_ptr<Action>(editor->actionQueue->createAction(ACTION_REPLACE_ITEMS));
 	for (const auto& position : connected) {
-		Tile* tile = map.getTile(position)->deepCopy(map);
+		// The copy shares TileLocation, which owns spawn counts and house exits.
+		auto tile = std::unique_ptr<Tile>(map.getTile(position)->deepCopy(map));
 		const auto id = WaterVariant(position);
 		if (tile->ground) {
 			tile->ground->setID(id);
@@ -2515,10 +2529,17 @@ void MainMenuBar::OnMapRepair860Water(wxCommandEvent& WXUNUSED(event)) {
 			tile->items.erase(reserved);
 			tile->ground = Item::Create(id);
 		}
-		tile->update();
-		action->addChange(new Change(tile));
+		action->addChange(new Change(tile.release()));
 	}
-	editor->actionQueue->addAction(action);
+
+	auto batch = std::unique_ptr<BatchAction>(editor->actionQueue->createBatch(ACTION_REPLACE_ITEMS));
+	batch->addAction(action.release());
+	const auto memoryLimit = static_cast<uint64_t>(std::max(0, g_settings.getInteger(Config::UNDO_MEM_SIZE))) * 1024 * 1024;
+	if (g_settings.getInteger(Config::UNDO_SIZE) <= 0 || batch->memsize() > memoryLimit) {
+		g_gui.PopupDialog("Repair 8.60 Water", "Increase the undo history limits in Preferences to apply this repair.", wxOK);
+		return;
+	}
+	editor->actionQueue->addBatch(batch.release());
 	g_gui.RefreshView();
 }
 
