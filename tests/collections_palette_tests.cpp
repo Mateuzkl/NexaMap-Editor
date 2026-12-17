@@ -212,58 +212,68 @@ class CollectionsPaletteTests {
 		check(graphics.getThumbnailCacheEntries() == entriesBefore + 1, "Thumbnail was not tracked");
 		delete sprite;
 		check(graphics.getThumbnailCacheEntries() == entriesBefore && graphics.getThumbnailCacheBytes() == bytesBefore, "Deleted sprite stayed in the thumbnail cache");
-		std::cout << "PASS Others kept after Smart palettes, rejected door restored, unique palette revisions, thumbnail eviction on delete\n";
+
+		// RAW pages added after a classification keep the configured style.
+		wxFrame frame(nullptr, wxID_ANY, "Hidden RAW style validation");
+		BrushPalettePanel raw(&frame, g_materials.tilesets, TILESET_RAW);
+		raw.SetListType(wxString("large icons"));
+		g_materials.addToTileset("Late Smart group", 100, TILESET_RAW);
+		raw.SyncTilesetPages(g_materials.tilesets);
+		wxChoicebook* book = findBook(&raw);
+		BrushPanel* added = nullptr;
+		for (size_t page = 0; book && page < book->GetPageCount(); ++page) {
+			if (book->GetPageText(page) == "Late Smart group") {
+				added = dynamic_cast<BrushPanel*>(book->GetPage(page));
+			}
+		}
+		check(added && added->GetListType() == BRUSHLIST_LARGE_ICONS, "A RAW page added after classification ignored the configured style");
+		std::cout << "PASS Others kept after Smart palettes, rejected door restored, unique palette revisions, thumbnail eviction on delete, RAW style on added pages\n";
 	}
 
-	// A stale override lock that cannot be deleted used to spin forever on the
-	// GUI thread because the stale-lock branch skipped the deadline check.
+	// The override lock used to spin forever on an undeletable stale lock, could
+	// steal a fresh lock by a stale mtime and failed on non-ANSI paths.
 	static void overrideLockIsBounded() {
 		using namespace std::chrono;
-		const std::filesystem::path target = std::filesystem::temp_directory_path() / ("nexamap-lock-test-" + std::to_string(wxGetProcessId()) + ".json");
-		const std::filesystem::path lockPath = target.string() + ".lock";
+		// Non-ANSI directory name: the lock path must stay in the native type.
+		const std::filesystem::path directory = std::filesystem::temp_directory_path() / std::filesystem::path(L"nexamap-\u7528\u6237-" + std::to_wstring(wxGetProcessId()));
 		std::error_code ignored;
-		std::filesystem::remove(lockPath, ignored);
-		const auto age = [&] {
-			std::ofstream(lockPath) << "held";
-			std::filesystem::last_write_time(lockPath, std::filesystem::file_time_type::clock::now() - minutes(10));
+		std::filesystem::create_directories(directory, ignored);
+		const std::filesystem::path target = directory / "smart-palettes.json";
+		std::filesystem::path lockPath = target;
+		lockPath += ".lock";
+		const auto timed = [&](milliseconds timeout, bool& locked) {
+			const auto started = steady_clock::now();
+			SmartOverrideFileLock lock(target, timeout);
+			locked = lock.isLocked();
+			return steady_clock::now() - started;
 		};
 		{
-			SmartOverrideFileLock lock(target);
-			check(lock.isLocked() && std::filesystem::exists(lockPath), "Free override lock was not acquired");
+			SmartOverrideFileLock first(target);
+			check(first.isLocked(), "Free override lock was not acquired under a non-ANSI path");
+			bool second = true;
+			check(timed(milliseconds(300), second) < seconds(3) && !second, "A held override lock must time out for a second writer");
 		}
+		bool reacquired = false;
+		check(timed(milliseconds(300), reacquired) < seconds(3) && reacquired, "Released override lock was not available again");
+#ifdef _WIN32
 		check(!std::filesystem::exists(lockPath), "Released override lock left its file behind");
-
-		age();
-		{
-			SmartOverrideFileLock lock(target, milliseconds(500), seconds(1));
-			check(lock.isLocked(), "Removable stale override lock was not taken over");
-		}
-
-		std::ofstream(lockPath) << "fresh";
-		{
-			const auto started = steady_clock::now();
-			SmartOverrideFileLock lock(target, milliseconds(300), seconds(30));
-			check(!lock.isLocked() && steady_clock::now() - started < seconds(3) && std::filesystem::exists(lockPath), "A fresh lock held by another writer must time out, not be stolen");
-		}
-#ifdef __WINDOWS__
-		age();
-		{
-			// No FILE_SHARE_DELETE: removing the stale lock fails while this is open.
-			HANDLE holder = CreateFileW(lockPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-			check(holder != INVALID_HANDLE_VALUE, "Cannot hold the stale lock open");
-			const auto started = steady_clock::now();
-			bool locked = true;
-			{
-				SmartOverrideFileLock lock(target, milliseconds(300), seconds(1));
-				locked = lock.isLocked();
-			}
-			const auto waited = steady_clock::now() - started;
-			CloseHandle(holder);
-			check(!locked && waited < seconds(3), "An undeletable stale lock must time out instead of spinning");
-		}
+		// A lock file left by an older build or a crash is not held by anyone and
+		// is taken without deleting anything by age.
+		std::ofstream(lockPath) << "left over";
+		bool leftover = false;
+		check(timed(milliseconds(300), leftover) < seconds(3) && leftover, "An unheld leftover lock file must not block writers");
+		// Another process holding the name (here: a handle without delete sharing,
+		// which used to make the stale-lock branch spin) is waited for, bounded.
+		std::ofstream(lockPath) << "held";
+		HANDLE holder = CreateFileW(lockPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		check(holder != INVALID_HANDLE_VALUE, "Cannot hold the lock file open");
+		bool blocked = true;
+		const auto waited = timed(milliseconds(300), blocked);
+		CloseHandle(holder);
+		check(!blocked && waited < seconds(3), "A lock held by another process must time out instead of spinning or being stolen");
 #endif
-		std::filesystem::remove(lockPath, ignored);
-		std::cout << "PASS override lock: acquire/release, stale takeover, fresh lock and undeletable stale lock time out\n";
+		std::filesystem::remove_all(directory, ignored);
+		std::cout << "PASS override lock: non-ANSI path, exclusive while held, released on close, leftover file ignored, bounded wait\n";
 	}
 
 	static void sessionSwitching() {

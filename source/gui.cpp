@@ -840,6 +840,11 @@ bool GUI::LoadDataFiles(wxString& error, wxArrayString& warnings) {
 		return false;
 	}
 
+	// Fingerprint the files before reading them: the baseline must describe what
+	// was on disk when loading began, so a replacement during the load is still
+	// reported by PollWorkspaceAssetChanges() instead of becoming the baseline.
+	CaptureWorkspaceAssetFingerprints();
+
 	g_gui.CreateLoadBar("Loading asset files");
 	g_gui.SetLoadDone(0, "Loading metadata file...");
 
@@ -957,7 +962,6 @@ bool GUI::LoadDataFiles(wxString& error, wxArrayString& warnings) {
 
 	g_gui.SetLoadDone(100, "Classic resources ready.");
 	GetActiveEditorResourceSession()->favoritesContext = FavoriteResources::CaptureContext();
-	CaptureWorkspaceAssetFingerprints();
 	return true;
 }
 
@@ -970,6 +974,8 @@ bool GUI::LoadCanaryCrystalDataFiles(wxString& error, wxArrayString& warnings) {
 	}
 
 	gfx.client_version = getLoadedVersion();
+	// Baseline before reading, as in LoadDataFiles().
+	CaptureWorkspaceAssetFingerprints();
 	CreateLoadBar("Loading Canary/Crystal Assets");
 	SetLoadIndeterminate("Validating package and catalog...");
 	wxLogMessage("Canary/Crystal: validating client package and catalog.");
@@ -1056,7 +1062,6 @@ bool GUI::LoadCanaryCrystalDataFiles(wxString& error, wxArrayString& warnings) {
 	wxLogMessage("Canary/Crystal: dedicated data load completed.");
 	SetLoadDone(100, "Canary/Crystal palettes ready.");
 	GetActiveEditorResourceSession()->favoritesContext = FavoriteResources::CaptureContext();
-	CaptureWorkspaceAssetFingerprints();
 	return true;
 }
 
@@ -1774,7 +1779,9 @@ void GUI::RefreshSmartPalettes() {
 	for (auto& palette : palettes) {
 		palette->RefreshSmartPalettes();
 	}
-	RefreshPalettes(nullptr, false, false);
+	// Keep the open map bound (waypoints and zones stay enabled) without
+	// reselecting the brush.
+	RefreshPalettes(nullptr, true, false);
 }
 
 void GUI::RefreshOtherPalettes(PaletteWindow* p) {

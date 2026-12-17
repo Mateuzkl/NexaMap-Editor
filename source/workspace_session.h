@@ -23,6 +23,9 @@ enum class WorkspaceClientMode : uint8_t {
 
 struct WorkspaceClientSelection {
 	wxString rootPath;
+	// Server root this client was chosen for; a saved client only outranks
+	// workspace-local discovery when it was chosen for the same server.
+	wxString serverRoot;
 	wxString versionName;
 	WorkspaceClientMode mode = WorkspaceClientMode::None;
 	ClientVersionID versionId = CLIENT_VERSION_NONE;

@@ -198,6 +198,9 @@ void BrushPalettePanel::SyncTilesetPages(const TilesetContainer& tilesets) {
 		}
 		auto* panel = newd BrushPanel(choicebook);
 		panel->AssignTileset(tcg);
+		if (m_listType) {
+			panel->SetListType(*m_listType);
+		}
 		if (m_hasSort) {
 			panel->SetSort(m_sortKey, m_sortDir);
 		}
@@ -260,6 +263,7 @@ void BrushPalettePanel::SetListType(BrushListType ltype) {
 	if (!choicebook) {
 		return;
 	}
+	m_listType = ltype;
 	if (!m_hasTileSizeOverride) {
 		if (ltype == BRUSHLIST_SMALL_ICONS) {
 			m_tileSize = 16;
@@ -276,21 +280,14 @@ void BrushPalettePanel::SetListType(BrushListType ltype) {
 }
 
 void BrushPalettePanel::SetListType(const wxString& ltype) {
-	if (!choicebook) {
-		return;
-	}
-	if (!m_hasTileSizeOverride) {
-		if (ltype == "small icons") {
-			m_tileSize = 16;
-		} else if (ltype == "large icons") {
-			m_tileSize = 32;
-		}
-	}
-	for (size_t iz = 0; iz < choicebook->GetPageCount(); ++iz) {
-		auto* panel = dynamic_cast<BrushPanel*>(choicebook->GetPage(iz));
-		if (panel) {
-			panel->SetListType(ltype);
-		}
+	if (ltype == "small icons") {
+		SetListType(BRUSHLIST_SMALL_ICONS);
+	} else if (ltype == "large icons") {
+		SetListType(BRUSHLIST_LARGE_ICONS);
+	} else if (ltype == "listbox") {
+		SetListType(BRUSHLIST_LISTBOX);
+	} else if (ltype == "textlistbox") {
+		SetListType(BRUSHLIST_TEXT_LISTBOX);
 	}
 }
 

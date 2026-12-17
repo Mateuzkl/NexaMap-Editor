@@ -122,6 +122,7 @@ bool WorkspaceSession::configureClient(const wxString& path, wxString& error, wx
 	validatedClientAssetsManifest.reset();
 	WorkspaceClientSelection selection;
 	selection.rootPath = path;
+	selection.serverRoot = server.rootPath.empty() ? wxString() : FromFilesystemPath(server.rootPath);
 	ClientVersion* version = ClientVersion::detectFromPath(FileName(path), error);
 	if (version == nullptr) {
 		client = std::move(selection);
@@ -156,6 +157,7 @@ bool WorkspaceSession::configureValidatedAppearancesClient(
 ) {
 	WorkspaceClientSelection selection;
 	selection.rootPath = path;
+	selection.serverRoot = server.rootPath.empty() ? wxString() : FromFilesystemPath(server.rootPath);
 	selection.mode = WorkspaceClientMode::Appearances;
 	selection.valid = true;
 	selection.versionName = wxstr(validation.manifest.version);
@@ -319,6 +321,16 @@ bool WorkspaceSession::restoreCompatibleClient(wxString& error, wxArrayString& w
 	const wxString savedClassicPath = wxstr(g_settings.getString(Config::WORKSPACE_CLIENT_ROOT));
 	ClientVersion::PathMatch savedMatch;
 	const bool savedIsClassic = inspectClassic(savedClassicPath, savedMatch);
+	// An explicit choice made for this same server wins over discovery, so an
+	// external client survives a restart. A choice made for another server (the
+	// previous workspace) must not hide a client this workspace carries. Paths
+	// saved before the server was recorded keep the earlier saved-first order.
+	const wxString savedClientServer = wxstr(g_settings.getString(Config::WORKSPACE_CLIENT_SERVER_ROOT));
+	std::error_code serverEquivalentError;
+	const bool savedForThisServer = savedClientServer.empty() || (std::filesystem::equivalent(ToFilesystemPath(savedClientServer), server.rootPath, serverEquivalentError) && !serverEquivalentError);
+	if (savedIsClassic && savedForThisServer && selectClassic(savedClassicPath)) {
+		return true;
+	}
 
 	if (localMatches.size() == 1) {
 		return selectClassic(localMatches.front().first);
@@ -445,6 +457,7 @@ std::optional<ClientAssetsManifest> WorkspaceSession::takeValidatedClientAssetsM
 
 void WorkspaceSession::persistPaths() {
 	g_settings.setString(Config::WORKSPACE_CLIENT_ROOT, nstr(client.rootPath));
+	g_settings.setString(Config::WORKSPACE_CLIENT_SERVER_ROOT, nstr(client.serverRoot));
 	g_settings.setString(Config::WORKSPACE_SERVER_ROOT, server.rootPath.empty() ? std::string() : nstr(FromFilesystemPath(server.rootPath)));
 	g_settings.setString(Config::WORKSPACE_ITEMS_OTB_PATH, server.itemsOtbPath.empty() ? std::string() : nstr(FromFilesystemPath(server.itemsOtbPath)));
 	g_settings.setString(Config::WORKSPACE_ITEMS_XML_PATH, server.itemsXmlPath.empty() ? std::string() : nstr(FromFilesystemPath(server.itemsXmlPath)));

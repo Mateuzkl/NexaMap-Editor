@@ -29,6 +29,7 @@
 #include <wx/srchctrl.h>
 
 #include <string_view>
+#include <optional>
 
 enum BrushListType {
 	BRUSHLIST_LARGE_ICONS,
@@ -194,6 +195,9 @@ public:
 	// Sets the display type (list or icons)
 	void SetListType(BrushListType ltype);
 	void SetListType(const wxString& ltype);
+	BrushListType GetListType() const {
+		return list_type;
+	}
 	// Assigns a tileset to this list
 	void AssignTileset(const TilesetCategory* tileset);
 
@@ -351,6 +355,8 @@ protected:
 	bool m_showLabels;
 	int m_tileSize;
 	bool m_hasTileSizeOverride;
+	// Last list style applied to every page; pages added later inherit it.
+	std::optional<BrushListType> m_listType;
 
 	const TilesetContainer* m_tilesets;
 	std::weak_ptr<EditorResourceSession> m_resourceSession;
