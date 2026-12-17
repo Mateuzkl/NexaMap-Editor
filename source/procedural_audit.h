@@ -71,7 +71,9 @@ namespace ProceduralAudit {
 					continue;
 				}
 				HashAdd(hash, (static_cast<uint64_t>(x) << 32) | static_cast<uint64_t>(y));
-				if (!tile) {
+				// Undo of a tile created in an empty area leaves an empty Tile behind:
+				// no ground, items, house or flags is the same map content as none.
+				if (!tile || (!tile->ground && tile->items.empty() && !tile->isHouseTile() && tile->getMapFlags() == 0)) {
 					HashAdd(hash, 0xFFFF'FFFFULL);
 					continue;
 				}
@@ -499,8 +501,11 @@ namespace ProceduralAudit {
 				const uint64_t protectedAfter = RegionHash(map, px, py, 7, 128, 128, true);
 				std::cout << "[procedural] protected area at " << px << "," << py << ",7 protected_tiles=" << plan.statistics.protectedTiles << " changed_tiles=" << report.changedTiles << " applied=" << applied << " " << applyError.ToStdString(wxConvUTF8) << std::endl;
 				check(applied && protectedAfter == protectedBefore, "protected_content_untouched");
-				editor->actionQueue->undo();
-				check(RegionHash(map, px, py, 7, 128, 128) == before, "protected_area_undo_restores");
+				if (applied) {
+					// A refused apply commits nothing, so there is nothing of it to undo.
+					editor->actionQueue->undo();
+					check(RegionHash(map, px, py, 7, 128, 128) == before, "protected_area_undo_restores");
+				}
 			} else {
 				std::cout << "[procedural] protected area: none found on floor 7" << std::endl;
 			}

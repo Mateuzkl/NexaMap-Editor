@@ -238,10 +238,10 @@ namespace ProceduralMap {
 	const char* PresetName(Preset preset) noexcept;
 	const char* EngineName(Engine engine) noexcept;
 	// Whether the Surface engine has a natural-terrain recipe for the preset. Cave,
-	// Dungeon, City and Village stay on the Classic engine.
+	// Dungeon and City stay on the Classic engine.
 	bool SurfaceSupportsPreset(Preset preset) noexcept;
 	SurfaceStyle DefaultSurfaceStyle(Preset preset) noexcept;
-	// Implemented in source/procedural/nexamap_surface_bridge.cpp (C++23 core).
+	// Implemented in source/procedural/nexamap_procedural_bridge.cpp (C++23 core).
 	// Fills the planned material and features of every allowed cell of every floor
 	// of the plan; throws std::runtime_error on cancellation or a refused request.
 	void GenerateSurfaceTerrain(GenerationPlan& plan, std::stop_token stopToken);

@@ -53,6 +53,8 @@ namespace mcp {
 			std::optional<PM::GenerationPlan> plan;
 			std::string error;
 			double elapsedMs = 0.0;
+			// Brushes of the last successful procedural_validate; apply must use the same.
+			std::optional<Json> validatedBrushes;
 		};
 
 		struct LearnedEntry {
@@ -608,7 +610,9 @@ namespace mcp {
 						continue;
 					}
 					++present;
-					++tiles[region.ground[index]];
+					if ((region.traits[index] & PM::LearnHasGround) != 0 && region.ground[index] < tiles.size()) {
+						++tiles[region.ground[index]];
+					}
 					for (const auto& [bit, name] : names) {
 						if ((region.traits[index] & bit) != 0) {
 							++traits[name];
@@ -896,6 +900,10 @@ namespace mcp {
 					PM::ValidateProceduralBrushes(plan, brushes, issues);
 					PM::RevalidateBeforeApply(context.editor, plan, brushes, issues);
 					const bool ok = std::none_of(issues.begin(), issues.end(), [](const auto& issue) { return issue.severity == PM::IssueSeverity::Error; });
+					{
+						std::scoped_lock lock(job->mutex);
+						job->validatedBrushes = ok ? std::optional<Json>(BrushNamesJson(brushes)) : std::nullopt;
+					}
 					return Json { { "previewId", job->id }, { "ok", ok }, { "planHash", plan.stableHash }, { "brushes", BrushNamesJson(brushes) }, { "issues", IssuesJson(issues) }, { "impact", ImpactJson(PM::ComputeApplyImpact(context.editor, plan)) } };
 				},
 												 std::chrono::seconds(60)));
@@ -925,7 +933,7 @@ namespace mcp {
 				if (plan.request.replacementMode != PM::ReplacementMode::EmptyTilesOnly && (impact["groundsReplaced"].get<size_t>() != 0 || impact["objectsRemoved"].get<size_t>() != 0 || impact["wallsRemoved"].get<size_t>() != 0)) {
 					RequireMapConfirmation(arguments, "Apply a procedural preview that replaces " + std::to_string(impact["groundsReplaced"].get<size_t>()) + " existing grounds and removes " + std::to_string(impact["objectsRemoved"].get<size_t>() + impact["wallsRemoved"].get<size_t>()) + " objects or walls (" + std::to_string(impact["eligibleTiles"].get<size_t>()) + " tiles).");
 				}
-				return StructuredResult(OnGuiFor([job, arguments](const EditorContext& context) {
+				return StructuredResult(OnGuiFor([job, arguments, impact](const EditorContext& context) {
 					const auto& plan = FinishedPlan(job);
 					VerifyWritableContext(context, arguments);
 					if (job->mapSessionId != context.mapSessionId || job->workspaceGeneration != context.workspaceGeneration) {
@@ -935,6 +943,23 @@ namespace mcp {
 					const auto brushes = ResolveBrushes(arguments, unresolved);
 					if (!unresolved.empty()) {
 						throw Error("brush is not loaded by the active workspace: " + unresolved.front());
+					}
+					{
+						std::scoped_lock lock(job->mutex);
+						if (!job->validatedBrushes) {
+							throw Error("validate the preview with procedural_validate (ok: true) before applying it");
+						}
+						if (*job->validatedBrushes != BrushNamesJson(brushes)) {
+							throw Error("the brushes differ from the ones procedural_validate checked; validate again with these brushes");
+						}
+					}
+					// The map may have changed while the user read the confirmation: never
+					// replace or remove more than was shown.
+					const Json now = ImpactJson(PM::ComputeApplyImpact(context.editor, plan));
+					for (const char* key : { "eligibleTiles", "groundsReplaced", "bordersRemoved", "wallsRemoved", "objectsRemoved" }) {
+						if (now[key].get<size_t>() > impact[key].get<size_t>()) {
+							throw Error(std::string("the map changed since the impact was computed (") + key + " grew); validate and apply again");
+						}
 					}
 					wxString error;
 					PM::ApplyReport report;
