@@ -83,8 +83,8 @@ struct ReferenceGroundFamily {
 	std::string brush;
 	bool knownBrush = false;
 	uint32_t brushId = 0;
-	uint16_t representativeItemId = 0;
-	std::vector<uint16_t> itemIds;
+	uint32_t representativeItemId = 0;
+	std::vector<uint32_t> itemIds;
 	size_t tiles = 0;
 	double ratio = 0.0;
 };

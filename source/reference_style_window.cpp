@@ -433,7 +433,7 @@ void ReferenceStyleWindow::OnCopyReferenceData(wxCommandEvent& WXUNUSED(event)) 
 	for (const auto& family : snapshot->groundFamilies) {
 		output << "Name: " << family.name << " | Representative ID: " << family.representativeItemId
 			   << " | Tiles: " << family.tiles << " | Ratio: " << family.ratio << " | Observed IDs:";
-		for (uint16_t id : family.itemIds) {
+		for (uint32_t id : family.itemIds) {
 			output << ' ' << id;
 		}
 		output << '\n';

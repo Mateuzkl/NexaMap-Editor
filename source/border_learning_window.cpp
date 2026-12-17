@@ -91,7 +91,7 @@ namespace {
 		return "Medium";
 	}
 
-	int ItemSpriteId(uint16_t itemId) {
+	int64_t ItemSpriteId(uint32_t itemId) {
 		if (itemId == 0 || !g_items.typeExists(itemId)) {
 			return 0;
 		}
@@ -391,7 +391,7 @@ void BorderLearningWindow::RefreshSpritePreviews() {
 	for (size_t index = 0; index < displayEdges.size(); ++index) {
 		const BorderType edge = displayEdges[index];
 		const auto& slot = result_.slots[edge];
-		const uint16_t itemId = slot.itemId != 0 ? slot.itemId : (!slot.alternatives.empty() ? slot.alternatives.front().itemId : 0);
+		const uint32_t itemId = slot.itemId != 0 ? slot.itemId : (!slot.alternatives.empty() ? slot.alternatives.front().itemId : 0);
 		const bool suggested = slot.itemId == 0 && itemId != 0;
 		slotPreviewButtons_[index]->SetSprite(ItemSpriteId(itemId));
 		slotPreviewButtons_[index]->SetValue(edge == selectedEdge_);
@@ -401,7 +401,7 @@ void BorderLearningWindow::RefreshSpritePreviews() {
 }
 
 void BorderLearningWindow::RefreshObservedSprites() {
-	std::set<uint16_t> observedItemIds(result_.unclassifiedItemIds.begin(), result_.unclassifiedItemIds.end());
+	std::set<uint32_t> observedItemIds(result_.unclassifiedItemIds.begin(), result_.unclassifiedItemIds.end());
 	for (const auto& slot : result_.slots) {
 		for (const auto& candidate : slot.alternatives) {
 			observedItemIds.insert(candidate.itemId);
@@ -413,12 +413,12 @@ void BorderLearningWindow::RefreshObservedSprites() {
 	if (observedItemIds.empty()) {
 		observedSpritesSizer_->Add(newd wxStaticText(observedSpritesPanel_, wxID_ANY, "No candidate items were observed on this transition boundary."), 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(8));
 	} else {
-		for (const uint16_t itemId : observedItemIds) {
+		for (const uint32_t itemId : observedItemIds) {
 			auto* cell = newd wxPanel(observedSpritesPanel_, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(62, 62)));
 			auto* cellSizer = newd wxBoxSizer(wxVERTICAL);
 			auto* sprite = newd DCButton(cell, wxID_ANY, wxDefaultPosition, DC_BTN_NORMAL, RENDER_SIZE_32x32, ItemSpriteId(itemId));
 			auto* label = newd wxStaticText(cell, wxID_ANY, wxString::Format("%u", itemId), wxDefaultPosition, wxDefaultSize, wxALIGN_CENTER_HORIZONTAL);
-			const uint16_t clientId = g_items.typeExists(itemId) ? g_items[itemId].clientID : 0;
+			const uint32_t clientId = g_items.typeExists(itemId) ? g_items[itemId].clientID : 0;
 			const wxString tooltip = wxString::Format("Server ID %u, Client ID %u", itemId, clientId);
 			sprite->SetToolTip(tooltip);
 			label->SetToolTip(tooltip);
@@ -456,7 +456,7 @@ void BorderLearningWindow::RefreshDiagnostics() {
 		BorderLearningBorderDefinition definition;
 		definition.borderId = borderId;
 		for (size_t edgeIndex = NORTH_HORIZONTAL; edgeIndex <= SOUTHWEST_DIAGONAL; ++edgeIndex) {
-			definition.items[edgeIndex] = static_cast<uint16_t>(border->tiles[edgeIndex]);
+			definition.items[edgeIndex] = border->tiles[edgeIndex];
 		}
 		definitions.push_back(definition);
 	}
@@ -541,7 +541,7 @@ void BorderLearningWindow::RefreshCandidateInspector() {
 		return;
 	}
 
-	const uint16_t clientId = g_items.typeExists(candidate->itemId) ? g_items[candidate->itemId].clientID : 0;
+	const uint32_t clientId = g_items.typeExists(candidate->itemId) ? g_items[candidate->itemId].clientID : 0;
 	itemPreview_->SetSprite(ItemSpriteId(candidate->itemId));
 	itemLabel_->SetLabel(wxString::Format("Slot: %s\nServer ID: %u\nClient ID: %u\nPurity: %.0f%%\nBoundary rate: %.0f%%\nAverage stack: %.1f", EdgeName(selectedEdge_), candidate->itemId, clientId, candidate->purity * 100.0, candidate->boundaryOccurrenceRate * 100.0, candidate->averageStackIndex));
 	for (const Position& position : candidate->evidence) {
@@ -569,7 +569,7 @@ void BorderLearningWindow::UseSelectedAlternative() {
 
 	result_.assignedSlotCount = 0;
 	double assignedConfidenceTotal = 0.0;
-	std::vector<uint16_t> assignedItemIds;
+	std::vector<uint32_t> assignedItemIds;
 	for (size_t edgeIndex = NORTH_HORIZONTAL; edgeIndex <= SOUTHWEST_DIAGONAL; ++edgeIndex) {
 		const auto& assignedSlot = result_.slots[edgeIndex];
 		if (assignedSlot.itemId == 0) {
@@ -581,7 +581,7 @@ void BorderLearningWindow::UseSelectedAlternative() {
 	}
 	result_.overallConfidence = result_.assignedSlotCount == 0 ? 0.0 : assignedConfidenceTotal / result_.assignedSlotCount;
 	result_.unclassifiedItemIds.erase(
-		std::remove_if(result_.unclassifiedItemIds.begin(), result_.unclassifiedItemIds.end(), [&assignedItemIds](uint16_t itemId) {
+		std::remove_if(result_.unclassifiedItemIds.begin(), result_.unclassifiedItemIds.end(), [&assignedItemIds](uint32_t itemId) {
 			return std::find(assignedItemIds.begin(), assignedItemIds.end(), itemId) != assignedItemIds.end();
 		}),
 		result_.unclassifiedItemIds.end()

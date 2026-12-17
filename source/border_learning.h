@@ -17,6 +17,7 @@
 
 class BaseMap;
 class Selection;
+class Tile;
 
 using BorderGroundFamilyIndex = uint32_t;
 constexpr BorderGroundFamilyIndex BORDER_GROUND_FAMILY_NONE = std::numeric_limits<BorderGroundFamilyIndex>::max();
@@ -24,15 +25,15 @@ constexpr BorderGroundFamilyIndex BORDER_GROUND_FAMILY_NONE = std::numeric_limit
 struct BorderLearningGroundFamily {
 	uint64_t key = 0;
 	uint32_t brushId = 0;
-	uint16_t representativeItemId = 0;
+	uint32_t representativeItemId = 0;
 	bool knownBrush = false;
 	std::string name;
-	std::vector<uint16_t> itemIds;
+	std::vector<uint32_t> itemIds;
 };
 
 struct BorderLearningItem {
-	uint16_t itemId = 0;
-	uint16_t clientId = 0;
+	uint32_t itemId = 0;
+	uint32_t clientId = 0;
 	uint16_t stackIndex = 0;
 	bool knownBorder = false;
 	bool alwaysOnBottom = false;
@@ -46,7 +47,7 @@ struct BorderLearningItem {
 
 struct BorderLearningTile {
 	Position position;
-	uint16_t groundItemId = 0;
+	uint32_t groundItemId = 0;
 	BorderGroundFamilyIndex groundFamily = BORDER_GROUND_FAMILY_NONE;
 	std::vector<BorderLearningItem> items;
 	std::array<BorderGroundFamilyIndex, 8> neighbourFamilies {
@@ -76,7 +77,7 @@ struct BorderLearningSnapshot {
 };
 
 struct BorderLearningCandidate {
-	uint16_t itemId = 0;
+	uint32_t itemId = 0;
 	size_t observations = 0;
 	size_t totalOccurrences = 0;
 	double confidence = 0.0;
@@ -92,7 +93,7 @@ struct BorderLearningCandidate {
 
 struct LearnedBorderSlot {
 	BorderType edge = BORDER_NONE;
-	uint16_t itemId = 0;
+	uint32_t itemId = 0;
 	size_t observations = 0;
 	double confidence = 0.0;
 	bool ambiguous = false;
@@ -104,13 +105,13 @@ struct BorderLearningBoundaryObservation {
 	Position position;
 	uint8_t mask = 0;
 	std::vector<BorderType> expectedEdges;
-	std::vector<uint16_t> candidateItemIds;
+	std::vector<uint32_t> candidateItemIds;
 };
 
 struct LearnedBorderResult {
 	BorderLearningTransition transition;
 	std::array<LearnedBorderSlot, 13> slots;
-	std::vector<uint16_t> unclassifiedItemIds;
+	std::vector<uint32_t> unclassifiedItemIds;
 	std::vector<Position> ambiguousTiles;
 	std::vector<BorderLearningBoundaryObservation> boundaryObservations;
 	double overallConfidence = 0.0;
@@ -119,7 +120,7 @@ struct LearnedBorderResult {
 
 struct BorderLearningBorderDefinition {
 	uint32_t borderId = 0;
-	std::array<uint16_t, 13> items {};
+	std::array<uint32_t, 13> items {};
 };
 
 struct BorderLearningExistingMatch {
@@ -191,6 +192,7 @@ private:
 class BorderLearningScanner {
 public:
 	static BorderLearningSnapshot capture(const Selection& selection, const BaseMap& map, int floor);
+	static BorderLearningSnapshot captureTiles(std::vector<const Tile*> tiles, const BaseMap& map, int floor);
 };
 
 #endif

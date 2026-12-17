@@ -10,6 +10,9 @@
 #include "../gui.h"
 #include "../item.h"
 #include "../map.h"
+#include "../map_display.h"
+#include "../map_drawer.h"
+#include "../map_tab.h"
 #include "../tile.h"
 
 #include <algorithm>
@@ -55,6 +58,28 @@ namespace mcp {
 		static std::once_flag once;
 		std::call_once(once, [] {
 			ToolRegistry& registry = ToolRegistry::Instance();
+			registry.add({
+				"map_render_metrics",
+				"Read the latest frame timing and cache payload sizes from the active map view.",
+				{ { "type", "object" }, { "additionalProperties", false } },
+				false,
+				[](const Json&) {
+					return StructuredResult(OnGui([](const EditorContext&) {
+						auto* view = g_gui.GetCurrentMapTab();
+						const auto* drawer = view && view->GetCanvas() ? view->GetCanvas()->GetDrawer() : nullptr;
+						if (!drawer) throw Error("there is no active map view");
+						const auto& batch = drawer->getRenderer()->getFrameStats();
+						return Json {
+							{ "frameIntervalMs", drawer->getFrameIntervalMs() },
+							{ "lastSceneCpuMs", drawer->getSceneCpuMs() },
+							{ "drawCalls", batch.drawCalls }, { "textureBindings", batch.textureBindings },
+							{ "quads", batch.quads }, { "bufferUploadBytes", batch.streamBytes },
+							{ "geometryCacheBytes", drawer->getGeometryCacheBytes() },
+							{ "renderCacheBufferBytes", drawer->getRenderCacheBytes() },
+						};
+					}));
+				},
+			});
 			registry.add({
 				"map_render_region",
 				"Render a bounded map region as a PNG using active classic or appearances resources. Returns MCP image content.",

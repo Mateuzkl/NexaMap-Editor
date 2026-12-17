@@ -299,6 +299,33 @@ bool WorkspaceSession::restoreCompatibleClient(wxString& error, wxArrayString& w
 		}
 	}
 
+	// Only inspect the workspace root and its immediate children. A copied
+	// workspace can carry its own client without relying on paths from another PC.
+	std::error_code iterationError;
+	std::vector<std::filesystem::path> candidates { server.rootPath };
+	for (std::filesystem::directory_iterator it(server.rootPath, std::filesystem::directory_options::skip_permission_denied, iterationError), end;
+		 !iterationError && it != end && candidates.size() < 64; it.increment(iterationError)) {
+		std::error_code statusError;
+		if (it->symlink_status(statusError).type() == std::filesystem::file_type::directory &&
+			!it->path().filename().string().starts_with('.')) {
+			candidates.push_back(it->path());
+		}
+	}
+	std::optional<wxString> detected;
+	for (const auto& candidate : candidates) {
+		wxString candidateError;
+		const auto path = FromFilesystemPath(candidate);
+		if (!ClientVersion::detectFromPath(FileName(path), candidateError)) continue;
+		if (detected) {
+			error = "Multiple compatible DAT/SPR folders were found. Select the client folder for this workspace.";
+			return false;
+		}
+		detected = path;
+	}
+	if (detected && configureClient(*detected, error, warnings, persist)) {
+		return true;
+	}
+
 	error = server.hasItemsOtb()
 		? "This TFS/Generic server requires a classic DAT/SPR or OTC .otfi client. The Canary/Crystal Assets loader was not started."
 		: "This Unknown/Generic server has no items.otb. Select the correct server root or open the map manually.";

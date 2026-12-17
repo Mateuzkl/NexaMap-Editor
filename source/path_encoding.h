@@ -11,6 +11,11 @@ namespace PathEncoding {
 		return std::filesystem::path(std::u8string(value.begin(), value.end()));
 	}
 
+	inline std::string ToUtf8(const std::filesystem::path& value) {
+		const auto text = value.u8string();
+		return std::string(text.begin(), text.end());
+	}
+
 	// Sidecar names stored in a map header are relative to the map's folder, and
 	// the writers only ever store a bare file name. Anything else in the header is
 	// file content, not a path to follow, so it is cut down to its last component:

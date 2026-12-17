@@ -340,6 +340,7 @@ protected:
 	std::string m_filterQuery;
 	bool m_filterAll;
 	std::vector<PaletteSearchResult> m_globalResults;
+	uint64_t m_globalResultsRevision = 0;
 
 	TilesetSortKey m_sortKey;
 	TilesetSortDirection m_sortDir;

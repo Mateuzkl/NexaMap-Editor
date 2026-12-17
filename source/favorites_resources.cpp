@@ -14,6 +14,7 @@
 #include "terrain_stamp/terrain_stamp_library.h"
 
 #include <algorithm>
+#include <wx/choicdlg.h>
 #include <wx/weakref.h>
 
 namespace {
@@ -329,6 +330,30 @@ void FavoriteResources::Popup(wxWindow* parent, Brush* brush) {
 	if (const auto entry = FromBrush(brush)) {
 		wxMenu menu;
 		AppendMenu(menu, parent, *entry);
+		if (auto* raw = dynamic_cast<RAWBrush*>(brush); raw && g_materials.canEditSmartPalette()) {
+			const auto id = wxWindow::NewControlId();
+			const uint32_t itemId = raw->getItemID();
+			const std::weak_ptr<EditorResourceSession> session = GetActiveEditorResourceSession();
+			menu.Append(id, "Set Smart Palette Category...");
+			menu.Bind(wxEVT_MENU, [parent, itemId, session](wxCommandEvent&) {
+				if (session.lock() != GetActiveEditorResourceSession()) return;
+				wxArrayString choices;
+				for (const auto category : SmartPalette::names) choices.Add(wxstr(std::string(category)));
+				wxSingleChoiceDialog dialog(parent, "Choose a category for this workspace item.", "Smart Palette", choices);
+				dialog.SetSelection(static_cast<int>(g_materials.classifyAsset(g_items[itemId]).category));
+				if (dialog.ShowModal() != wxID_OK || session.lock() != GetActiveEditorResourceSession()) return;
+				wxString error;
+				if (!g_materials.setSmartPaletteOverride(itemId, static_cast<SmartPalette::Category>(dialog.GetSelection()), error)) {
+					wxMessageBox(error, "Smart Palette", wxOK | wxICON_ERROR, parent);
+					return;
+				}
+				wxTheApp->CallAfter([session] {
+					if (session.lock() == GetActiveEditorResourceSession()) {
+						g_gui.RefreshPalettes(nullptr, false, false);
+					}
+				});
+			}, id);
+		}
 		parent->PopupMenu(&menu);
 	}
 }

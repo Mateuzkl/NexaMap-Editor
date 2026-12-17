@@ -110,6 +110,7 @@ public:
 	void OnProperties(wxCommandEvent& event);
 
 	void Refresh();
+	const MapDrawer* GetDrawer() const { return drawer; }
 	void RefreshAnimation();
 	void RefreshViewport();
 	void UpdateAutoborderPreview(bool altPressed);

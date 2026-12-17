@@ -26,6 +26,7 @@
 #include "process_com.h"
 #include "map_display.h"
 #include "welcome_dialog.h"
+#include <wx/timer.h>
 
 class Item;
 class Creature;
@@ -109,6 +110,7 @@ public:
 protected:
 	MainMenuBar* menu_bar;
 	MainToolBar* tool_bar;
+	wxTimer workspaceAssetTimer;
 
 	friend class Application;
 	friend class GUI;

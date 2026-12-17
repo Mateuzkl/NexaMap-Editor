@@ -142,6 +142,33 @@ class CollectionsPaletteTests {
 		std::cout << "PASS loader: missing/invalid=0; valid=1 collection/2 brushes; no implicit carpet migration or ID remap\n";
 		std::cout << "PASS hidden palette: combo, selection, add/remove/rebuild, duplicate prevention and shortcut guard\n";
 	}
+	static void sparseRangesAndSmartPalettes() {
+		Sessions sessions;
+		defineItems("Classic", false);
+		for (uint32_t id : { uint32_t { 65535 }, uint32_t { 65536 }, UINT32_MAX }) {
+			auto* item = new ItemType();
+			item->id = id;
+			item->clientID = id;
+			item->name = "Custom " + std::to_string(id);
+			g_items.items.set(id, item);
+		}
+		XmlFixture fixture;
+		const auto warnings = fixture.load("<materials><tileset name='Wide'><collections><item fromid='65535' toid='4294967295'/></collections></tileset></materials>");
+		const auto* wide = category("Wide");
+		check(!warnings.empty() && wide->size() == 3, "Sparse range should report holes once and include both endpoints");
+		check(wide->brushlist.back()->getLookID() == UINT32_MAX, "Wide ID was dropped or truncated");
+		g_materials.buildSmartPalettes();
+		auto* raw = g_items[65536].raw_brush;
+		const auto first = g_materials.getSmartPaletteCounts();
+		check(first[SmartPalette::Raw] == 5 && first[SmartPalette::Uncategorized] == 5,
+			"Missing appearances should be available by ID and flagged for review");
+		g_materials.buildSmartPalettes();
+		check(g_materials.getSmartPaletteCounts() == first && g_items[65536].raw_brush == raw,
+			"Regeneration should reuse stable brushes and avoid duplicates");
+		check(category("Wide")->size() == 3, "Generated palettes changed a user collection");
+		std::cout << "PASS sparse palette ranges, 32-bit look IDs and repeatable palette generation\n";
+	}
+
 	static void sessionSwitching() {
 		Sessions sessions;
 		auto classic = GetActiveEditorResourceSession();
@@ -213,6 +240,7 @@ public:
 		g_gui.tabbook = &tabs;
 		try {
 			loaderAndRefresh();
+			sparseRangesAndSmartPalettes();
 			sessionSwitching();
 		} catch (...) {
 			g_gui.tabbook = previousTabs;

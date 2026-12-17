@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cstdint>
 #include <string>
 #include <map>
@@ -47,6 +48,7 @@ struct PaletteSearchResult {
 	Brush* brush = nullptr;
 	int category = 0; // TilesetCategoryType
 	std::string tilesetName;
+	std::string normalizedName;
 };
 
 namespace PaletteModel {
@@ -141,8 +143,9 @@ namespace PaletteModel {
 		}
 
 		for (uint32_t id : ids) {
-			std::string idStr = std::to_string(id);
-			if (idStr.find(queryLower) != std::string::npos) {
+			char decimal[10];
+			const auto converted = std::to_chars(std::begin(decimal), std::end(decimal), id);
+			if (std::string_view(decimal, converted.ptr - decimal).find(queryLower) != std::string::npos) {
 				return true;
 			}
 		}
@@ -242,6 +245,7 @@ namespace PaletteModel {
 	uint32_t GetBrushSortID(const Brush* brush);
 	SearchIDs GetSearchableIDs(const Brush* brush);
 	bool BrushMatchesQuery(const Brush* brush, const std::string& queryLower);
+	bool IndexedBrushMatchesQuery(const PaletteSearchResult& entry, const std::string& queryLower);
 	void SortBrushes(std::vector<Brush*>& brushes, TilesetSortKey key, TilesetSortDirection dir);
 	std::vector<Brush*> FilterBrushes(const std::vector<Brush*>& brushes, const std::string& query);
 	int RestoreSelectionIndex(const std::vector<Brush*>& brushes, const Brush* selectedBefore);

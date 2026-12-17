@@ -325,6 +325,9 @@ public:
 	bool LoadVersion(ClientVersionID ver, wxString& error, wxArrayString& warnings, bool force = false, bool workspaceAlreadyRefreshed = false);
 	bool LoadCanaryCrystalAssets(wxString& error, wxArrayString& warnings, bool force = false, bool workspaceAlreadyRefreshed = false);
 	bool LoadWorkspace(wxString& error, wxArrayString& warnings, bool force = false);
+	void CaptureWorkspaceAssetFingerprints();
+	void PollWorkspaceAssetChanges();
+	bool HasPendingWorkspaceAssetChanges() const;
 	bool JoinMultiplayerSession(wxWindow* parent = nullptr);
 	bool IsCanaryCrystalAssetsLoaded() const {
 		return canary_crystal_assets_loaded;

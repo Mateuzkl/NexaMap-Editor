@@ -650,12 +650,15 @@ void BrushPalettePanel::ApplyFilter() {
 	}
 
 	if (m_filterAll && !m_filterQuery.empty() && m_tilesets) {
-		m_globalResults = PaletteModel::AggregateGlobalBrushes(*m_tilesets, palette_type);
+		if (m_globalResults.empty() || m_globalResultsRevision != g_materials.getPaletteRevision()) {
+			m_globalResults = PaletteModel::AggregateGlobalBrushes(*m_tilesets, palette_type);
+			m_globalResultsRevision = g_materials.getPaletteRevision();
+		}
 		std::vector<Brush*> matchingBrushes;
 		matchingBrushes.reserve(m_globalResults.size());
 		std::string queryLower = PaletteModel::NormalizeQuery(m_filterQuery);
 		for (const auto& res : m_globalResults) {
-			if (res.brush && PaletteModel::BrushMatchesQuery(res.brush, queryLower)) {
+			if (PaletteModel::IndexedBrushMatchesQuery(res, queryLower)) {
 				matchingBrushes.push_back(res.brush);
 			}
 		}
@@ -1134,9 +1137,10 @@ void BrushIconBox::UpdateLayout() {
 
 void BrushIconBox::UpdateDisplayedBrushes() {
 	Brush* selectedBefore = GetSelectedBrush();
-	const std::vector<Brush*>& src = has_override_brushes ? override_brushes : (tileset ? tileset->brushlist : std::vector<Brush*>());
+	static const std::vector<Brush*> empty;
+	const std::vector<Brush*>& src = has_override_brushes ? override_brushes : (tileset ? tileset->brushlist : empty);
 
-	displayed_brushes = PaletteModel::FilterBrushes(src, filter_query);
+	displayed_brushes = has_override_brushes ? src : PaletteModel::FilterBrushes(src, filter_query);
 
 	if (has_sort) {
 		PaletteModel::SortBrushes(displayed_brushes, sort_key, sort_dir);
@@ -1534,9 +1538,10 @@ BrushListBox::~BrushListBox() {
 
 void BrushListBox::UpdateDisplayedBrushes() {
 	Brush* selectedBefore = GetSelectedBrush();
-	const std::vector<Brush*>& src = has_override_brushes ? override_brushes : (tileset ? tileset->brushlist : std::vector<Brush*>());
+	static const std::vector<Brush*> empty;
+	const std::vector<Brush*>& src = has_override_brushes ? override_brushes : (tileset ? tileset->brushlist : empty);
 
-	displayed_brushes = PaletteModel::FilterBrushes(src, filter_query);
+	displayed_brushes = has_override_brushes ? src : PaletteModel::FilterBrushes(src, filter_query);
 
 	if (has_sort) {
 		PaletteModel::SortBrushes(displayed_brushes, sort_key, sort_dir);

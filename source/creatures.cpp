@@ -318,6 +318,7 @@ CreatureDatabase::~CreatureDatabase() {
 }
 
 void CreatureDatabase::clear() {
+	++revision;
 	for (auto iter = creature_map.begin(); iter != creature_map.end(); ++iter) {
 		delete iter->second;
 	}
@@ -326,6 +327,7 @@ void CreatureDatabase::clear() {
 
 void CreatureDatabase::swap(CreatureDatabase& other) noexcept {
 	creature_map.swap(other.creature_map);
+	std::swap(revision, other.revision);
 }
 
 CreatureType* CreatureDatabase::operator[](const std::string& name) {
@@ -346,6 +348,7 @@ CreatureType* CreatureDatabase::addMissingCreatureType(const std::string& name, 
 	ct->outfit.lookType = 130;
 
 	creature_map.insert(std::make_pair(as_lower_str(name), ct));
+	++revision;
 	return ct;
 }
 
@@ -359,6 +362,7 @@ CreatureType* CreatureDatabase::addCreatureType(const std::string& name, bool is
 	ct->outfit = outfit;
 
 	creature_map.insert(std::make_pair(as_lower_str(name), ct));
+	++revision;
 	return ct;
 }
 
@@ -367,6 +371,7 @@ void CreatureDatabase::applyWorkspaceCreature(std::unique_ptr<CreatureType> crea
 		return;
 	}
 	addOrUpdateLuaCreature(creature_map, creatureType.release(), standard);
+	++revision;
 }
 
 bool CreatureDatabase::hasMissing() const {
@@ -439,6 +444,7 @@ bool CreatureDatabase::loadFromXML(const FileName& filename, bool standard, wxSt
 			} else {
 				const std::string key = as_lower_str(creatureType->name);
 				creature_map.emplace(key, creatureType.get());
+				++revision;
 				creatureType.release();
 			}
 		}

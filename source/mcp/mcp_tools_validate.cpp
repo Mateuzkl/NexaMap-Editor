@@ -5,6 +5,8 @@
 #include "mcp_tool_utils.h"
 
 #include "../complexitem.h"
+#include "../border_learning.h"
+#include "../ground_brush.h"
 #include "../creature.h"
 #include "../item.h"
 #include "../map.h"
@@ -60,6 +62,46 @@ namespace mcp {
 		static std::once_flag once;
 		std::call_once(once, [] {
 			ToolRegistry& registry = ToolRegistry::Instance();
+			registry.add({
+				"learn_workspace_borders",
+				"Preview the strongest observed ground transition and candidate border pieces without editing the map.",
+				RegionWrapperSchema(),
+				false,
+				[](const Json& arguments) {
+					const Region region = ParseRegion(arguments.at("region"), 16384);
+					return StructuredResult(OnGui([region](const EditorContext& context) {
+						std::vector<const Tile*> tiles;
+						for (int y = region.from.y; y <= region.to.y; ++y) {
+							for (int x = region.from.x; x <= region.to.x; ++x) {
+								if (const Tile* tile = context.map.getTile(x, y, region.from.z)) tiles.push_back(tile);
+							}
+						}
+						const auto sample = BorderLearningScanner::captureTiles(std::move(tiles), context.map, region.from.z);
+						const auto transitions = BorderLearningAnalyzer::detectTransitions(sample);
+						Json result = { { "sampledTiles", sample.selectedTileCount }, { "transitionCount", transitions.size() } };
+						if (transitions.empty()) return result;
+						const auto& transition = transitions.front();
+						const auto preview = BorderLearningAnalyzer::inferBorder(sample, transition, GroundBrush::classifyBorderMask);
+						result["groundA"] = sample.groundFamilies[transition.familyA].representativeItemId;
+						result["groundB"] = sample.groundFamilies[transition.familyB].representativeItemId;
+						result["contacts"] = transition.contacts;
+						result["confidence"] = preview.overallConfidence;
+						result["slots"] = Json::array();
+						for (const auto& slot : preview.slots) {
+							if (slot.itemId == 0 && slot.alternatives.empty()) continue;
+							Json candidates = Json::array();
+							for (size_t i = 0; i < std::min<size_t>(slot.alternatives.size(), 5); ++i) {
+								const auto& candidate = slot.alternatives[i];
+								candidates.push_back({ { "itemId", candidate.itemId }, { "confidence", candidate.confidence },
+									{ "observations", candidate.observations } });
+							}
+							result["slots"].push_back({ { "edge", static_cast<int>(slot.edge) }, { "itemId", slot.itemId },
+								{ "confidence", slot.confidence }, { "review", slot.ambiguous || !slot.itemId }, { "candidates", candidates } });
+						}
+						return result;
+					}));
+				},
+			});
 			registry.add({
 				"path_check",
 				"Check actual walkable connectivity inside a bounded region using loaded item blocking flags.",
