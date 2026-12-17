@@ -15,6 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include <wx/string.h>
@@ -22,6 +23,7 @@
 class Editor;
 class Map;
 class Tile;
+class Brush;
 class GroundBrush;
 class WallBrush;
 class DoodadBrush;
@@ -55,23 +57,35 @@ namespace ProceduralMap {
 		size_t objectsPreserved = 0;
 	};
 
-	// Brushes of the active workspace. Nothing here is an item ID: every ground,
-	// wall and doodad comes from the loaded brushes, so ServerID/ClientID mapping
-	// and borders stay the workspace's own.
+	// Brushes of the active workspace, so ServerID/ClientID mapping and borders stay
+	// the workspace's own. A material role takes a GroundBrush or, when the
+	// workspace defines none (custom clients without materials), a ground item
+	// mapped by hand: its RAWBrush, placed without borders because none are defined
+	// for it. A vegetation role takes a DoodadBrush or a non-ground item.
 	struct ProceduralBrushes {
-		std::array<GroundBrush*, static_cast<size_t>(MaterialRole::Count)> grounds {};
+		std::array<Brush*, static_cast<size_t>(MaterialRole::Count)> grounds {};
 		WallBrush* wall = nullptr;
-		DoodadBrush* decoration = nullptr; // any decoration without a more specific brush
-		DoodadBrush* tree = nullptr;
-		DoodadBrush* bush = nullptr;
-		DoodadBrush* stone = nullptr;
+		Brush* decoration = nullptr; // any decoration without a more specific brush
+		Brush* tree = nullptr;
+		Brush* bush = nullptr;
+		Brush* stone = nullptr;
 		DoodadBrush* transition = nullptr;
 
-		[[nodiscard]] GroundBrush* ground(MaterialRole role) const noexcept;
-		// The doodad for a planned decoration: the tree, bush or stone brush when the
+		[[nodiscard]] Brush* ground(MaterialRole role) const noexcept;
+		// The brush for a planned decoration: the tree, bush or stone brush when the
 		// cell carries that kind and the brush is set, else the general decoration.
-		[[nodiscard]] DoodadBrush* decorationFor(uint16_t features) const noexcept;
+		[[nodiscard]] Brush* decorationFor(uint16_t features) const noexcept;
 	};
+
+	// A GroundBrush, or the RAWBrush of a ground item.
+	[[nodiscard]] bool IsProceduralGroundBrush(const Brush* brush);
+	// A DoodadBrush with single objects, or the RAWBrush of a non-ground item.
+	[[nodiscard]] bool IsProceduralDecorationBrush(const Brush* brush);
+	// "item:<id>" for an item brush, else the brush name; FindProceduralBrush reads both.
+	[[nodiscard]] std::string ProceduralBrushKey(const Brush* brush);
+	// The loaded brush for "item:<id>", a learned "item <name>" material (through
+	// `learned`'s item IDs) or a brush name; nullptr when the workspace has none.
+	[[nodiscard]] Brush* FindProceduralBrush(const std::string& key, const LearnedStyle* learned = nullptr);
 
 	struct ApplyReport {
 		size_t changedTiles = 0;

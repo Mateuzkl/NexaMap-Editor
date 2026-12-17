@@ -288,6 +288,43 @@ namespace {
 		TEST_ASSERT(same * 10 < source.cells.size() * 9);
 	}
 
+	// A custom client without materials has no ground or doodad brushes: the
+	// region names its grounds and vegetation "item <name>". Learning still
+	// names the item used most for each kind, with the ID to map it back.
+	void TestLearningMapsItemsWithoutBrushes() {
+		const auto source = Generate(SurfaceRequest(Preset::River, 192, 777));
+		auto region = RegionFromPlan(source);
+		for (auto& name : region.groundNames) {
+			if (!name.empty()) {
+				name = "item " + name;
+			}
+		}
+		for (auto& doodad : region.doodads) {
+			doodad.brush = "item " + doodad.brush;
+		}
+		region.itemIds = { { "item grass", 4526 }, { "item sea", 4608 }, { "item sand", 231 }, { "item mountain", 919 }, { "item dirt", 103 }, { "item oak tree", 2700 }, { "item green bush", 2767 } };
+
+		LearnedStyle learned;
+		std::string error;
+		const bool ok = LearnSurfaceStyle(region, true, {}, learned, error);
+		if (!ok) {
+			std::cerr << "item learning failed: " << error << std::endl;
+		}
+		TEST_ASSERT(ok);
+		TEST_ASSERT(learned.grassBrush == "item grass");
+		TEST_ASSERT(learned.waterBrush == "item sea");
+		TEST_ASSERT(learned.treeBrush == "item oak tree");
+		TEST_ASSERT(learned.itemIds.at("item grass") == 4526);
+		TEST_ASSERT(learned.itemIds.at("item sea") == 4608);
+		TEST_ASSERT(learned.itemIds.at("item oak tree") == 2700);
+		// Only the materials it names: "item small stones" has no ID, so it is left out.
+		TEST_ASSERT(learned.stoneBrush.empty() || learned.itemIds.contains(learned.stoneBrush));
+		for (const auto& [name, id] : learned.itemIds) {
+			TEST_ASSERT(name == learned.grassBrush || name == learned.dirtBrush || name == learned.rockBrush || name == learned.shoreBrush || name == learned.waterBrush || name == learned.treeBrush || name == learned.bushBrush || name == learned.stoneBrush);
+			TEST_ASSERT(id != 0);
+		}
+	}
+
 	void TestLearningRefusesBadSamples() {
 		LearnedStyle learned;
 		std::string error;
@@ -379,6 +416,7 @@ int main(int argc, char** argv) {
 	TestMultiFloorRequestGeneratesEveryFloor();
 	TestCancellationStopsGeneration();
 	TestLearningReproducesProportionsWithoutCopying();
+	TestLearningMapsItemsWithoutBrushes();
 	TestLearningRefusesBadSamples();
 	TestClassifiesDoodadNames();
 	TestRegionSizes(false);

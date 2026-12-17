@@ -433,6 +433,43 @@ namespace ProceduralMap {
 		learned.treeBrush = profile->decorPalette[0];
 		learned.bushBrush = profile->decorPalette[1];
 		learned.stoneBrush = profile->decorPalette[2];
+		// The core only names brushes. A client without materials has none, so the
+		// item used most for each kind is named instead and mapped back to its ID.
+		std::array<std::string*, 5> kindBrush { &learned.grassBrush, &learned.dirtBrush, &learned.rockBrush, &learned.shoreBrush, &learned.waterBrush };
+		std::array<uint64_t, 5> bestTiles {};
+		for (const auto& ground : learned.grounds) {
+			const auto kind = static_cast<size_t>(ground.kind);
+			if (kind < kindBrush.size() && ground.name.starts_with("item ") && region.itemIds.contains(ground.name) && (kindBrush[kind]->empty() || bestTiles[kind] > 0) && ground.tiles > bestTiles[kind]) {
+				*kindBrush[kind] = ground.name;
+				bestTiles[kind] = ground.tiles;
+			}
+		}
+		std::array<std::string*, 3> decorBrush { &learned.treeBrush, &learned.bushBrush, &learned.stoneBrush };
+		std::array<std::map<std::string, uint64_t, std::less<>>, 3> decorItems;
+		for (const auto& doodad : region.doodads) {
+			const uint8_t kind = ClassifyDoodadName(doodad.brush);
+			if (kind != 0 && doodad.brush.starts_with("item ") && region.itemIds.contains(doodad.brush)) {
+				decorItems[kind - 1][doodad.brush] += doodad.items;
+			}
+		}
+		for (size_t kind = 0; kind < decorBrush.size(); ++kind) {
+			uint64_t best = 0;
+			for (const auto& [name, items] : decorItems[kind]) {
+				if (decorBrush[kind]->empty() || best > 0) {
+					if (items > best) {
+						*decorBrush[kind] = name;
+						best = items;
+					}
+				}
+			}
+		}
+		for (std::string* name : { &learned.grassBrush, &learned.dirtBrush, &learned.rockBrush, &learned.shoreBrush, &learned.waterBrush, &learned.treeBrush, &learned.bushBrush, &learned.stoneBrush }) {
+			if (const auto it = region.itemIds.find(*name); it != region.itemIds.end()) {
+				learned.itemIds.insert(*it);
+			} else if (name->starts_with("item ")) {
+				name->clear(); // an item without a known ID cannot be placed
+			}
+		}
 		return true;
 	} catch (const std::bad_alloc&) {
 		error = "Not enough memory to learn from the region.";

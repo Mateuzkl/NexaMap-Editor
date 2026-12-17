@@ -16,6 +16,7 @@
 #include "gui.h"
 #include "items.h"
 #include "map.h"
+#include "raw_brush.h"
 #include "tile.h"
 #include "wall_brush.h"
 
@@ -112,6 +113,20 @@ namespace {
 			result += wxstr(words[index]);
 		}
 		return result;
+	}
+
+	// Selects the entry holding `brush`; false when the choice does not list it.
+	bool SelectChoiceBrush(wxChoice* choice, const Brush* brush) {
+		if (!choice || !brush) {
+			return false;
+		}
+		for (unsigned int index = 0; index < choice->GetCount(); ++index) {
+			if (choice->GetClientData(index) == brush) {
+				choice->SetSelection(static_cast<int>(index));
+				return true;
+			}
+		}
+		return false;
 	}
 
 } // namespace
@@ -630,6 +645,24 @@ void ProceduralGeneratorDialog::PrepareBrushCatalog() {
 	// Brushes::getMap() is a name-ordered multimap, so the three filtered lists
 	// are already deterministic and alphabetic. Sorting them again caused many
 	// virtual string allocations on every dialog opening.
+	decorationBrushes = doodadBrushes;
+	decorationBrushNames = doodadBrushNames;
+	// Items can be mapped by hand after the brushes, in ID order: ground items
+	// for the material roles, items named as trees, bushes or stones for the
+	// vegetation. Custom clients without materials have only these.
+	g_items.forEachItemType([this](const ItemType& type) {
+		if (!type.raw_brush || type.id == 0) {
+			return;
+		}
+		const wxString label = wxString::Format("[item %u] %s", static_cast<unsigned>(type.id), wxstr(type.name));
+		if (type.isGroundTile()) {
+			groundBrushes.push_back(type.raw_brush);
+			groundBrushNames.push_back(label);
+		} else if (ProceduralMap::ClassifyDoodadName(type.name) != 0) {
+			decorationBrushes.push_back(type.raw_brush);
+			decorationBrushNames.push_back(label);
+		}
+	});
 }
 
 void ProceduralGeneratorDialog::PopulateBrushChoice(wxChoice* choice, const std::vector<Brush*>& brushes, const std::vector<wxString>& names) {
@@ -1022,13 +1055,13 @@ void ProceduralGeneratorDialog::OnBrushTimer(wxTimerEvent&) {
 		} else if (brushChoiceLoadIndex == groundChoiceCount) {
 			PopulateBrushChoice(wallChoice, wallBrushes, wallBrushNames);
 		} else if (brushChoiceLoadIndex == groundChoiceCount + 1) {
-			PopulateBrushChoice(doodadChoice, doodadBrushes, doodadBrushNames);
+			PopulateBrushChoice(doodadChoice, decorationBrushes, decorationBrushNames);
 		} else if (brushChoiceLoadIndex == groundChoiceCount + 2) {
-			PopulateBrushChoice(treeChoice, doodadBrushes, doodadBrushNames);
+			PopulateBrushChoice(treeChoice, decorationBrushes, decorationBrushNames);
 		} else if (brushChoiceLoadIndex == groundChoiceCount + 3) {
-			PopulateBrushChoice(bushChoice, doodadBrushes, doodadBrushNames);
+			PopulateBrushChoice(bushChoice, decorationBrushes, decorationBrushNames);
 		} else if (brushChoiceLoadIndex == groundChoiceCount + 4) {
-			PopulateBrushChoice(stoneChoice, doodadBrushes, doodadBrushNames);
+			PopulateBrushChoice(stoneChoice, decorationBrushes, decorationBrushNames);
 		} else {
 			PopulateBrushChoice(transitionChoice, doodadBrushes, doodadBrushNames);
 		}
@@ -1239,13 +1272,13 @@ Brush* ProceduralGeneratorDialog::SelectedBrush(const wxChoice* choice) const {
 	return static_cast<Brush*>(choice->GetClientData(static_cast<unsigned int>(choice->GetSelection())));
 }
 
-GroundBrush* ProceduralGeneratorDialog::SelectedGround(ProceduralMap::MaterialRole role) const {
+Brush* ProceduralGeneratorDialog::SelectedGround(ProceduralMap::MaterialRole role) const {
 	const size_t index = static_cast<size_t>(role);
 	if (index >= groundChoices.size()) {
 		return nullptr;
 	}
 	auto* brush = SelectedBrush(groundChoices[index]);
-	return brush && brush->isGround() ? brush->asGround() : nullptr;
+	return ProceduralMap::IsProceduralGroundBrush(brush) ? brush : nullptr;
 }
 
 WallBrush* ProceduralGeneratorDialog::SelectedWall() const {
@@ -1256,6 +1289,11 @@ WallBrush* ProceduralGeneratorDialog::SelectedWall() const {
 DoodadBrush* ProceduralGeneratorDialog::SelectedDoodad(const wxChoice* choice) const {
 	auto* brush = SelectedBrush(choice);
 	return brush && brush->isDoodad() ? brush->asDoodad() : nullptr;
+}
+
+Brush* ProceduralGeneratorDialog::SelectedDecoration(const wxChoice* choice) const {
+	auto* brush = SelectedBrush(choice);
+	return ProceduralMap::IsProceduralDecorationBrush(brush) ? brush : nullptr;
 }
 
 bool ProceduralGeneratorDialog::ValidateMaterials(std::vector<ProceduralMap::ValidationIssue>& issues) const {
@@ -1271,10 +1309,10 @@ ProceduralMap::ProceduralBrushes ProceduralGeneratorDialog::CurrentBrushes() con
 		brushes.grounds[role] = SelectedGround(static_cast<ProceduralMap::MaterialRole>(role));
 	}
 	brushes.wall = SelectedWall();
-	brushes.decoration = SelectedDoodad(doodadChoice);
-	brushes.tree = SelectedDoodad(treeChoice);
-	brushes.bush = SelectedDoodad(bushChoice);
-	brushes.stone = SelectedDoodad(stoneChoice);
+	brushes.decoration = SelectedDecoration(doodadChoice);
+	brushes.tree = SelectedDecoration(treeChoice);
+	brushes.bush = SelectedDecoration(bushChoice);
+	brushes.stone = SelectedDecoration(stoneChoice);
 	brushes.transition = SelectedDoodad(transitionChoice);
 	return brushes;
 }
@@ -1356,26 +1394,26 @@ void ProceduralGeneratorDialog::OnSavePreset(wxCommandEvent&) {
 		nlohmann::json brushes;
 		for (size_t role = static_cast<size_t>(ProceduralMap::MaterialRole::Base); role < static_cast<size_t>(ProceduralMap::MaterialRole::Count); ++role) {
 			if (auto* brush = SelectedGround(static_cast<ProceduralMap::MaterialRole>(role))) {
-				brushes[ProceduralMap::MaterialRoleName(static_cast<ProceduralMap::MaterialRole>(role))] = brush->getName();
+				brushes[ProceduralMap::MaterialRoleName(static_cast<ProceduralMap::MaterialRole>(role))] = ProceduralMap::ProceduralBrushKey(brush);
 			}
 		}
 		if (auto* brush = SelectedWall()) {
 			brushes["Wall"] = brush->getName();
 		}
-		if (auto* brush = SelectedDoodad(doodadChoice)) {
-			brushes["Decoration"] = brush->getName();
+		if (auto* brush = SelectedDecoration(doodadChoice)) {
+			brushes["Decoration"] = ProceduralMap::ProceduralBrushKey(brush);
 		}
 		if (auto* brush = SelectedDoodad(transitionChoice)) {
 			brushes["Transition"] = brush->getName();
 		}
-		if (auto* brush = SelectedDoodad(treeChoice)) {
-			brushes["Tree"] = brush->getName();
+		if (auto* brush = SelectedDecoration(treeChoice)) {
+			brushes["Tree"] = ProceduralMap::ProceduralBrushKey(brush);
 		}
-		if (auto* brush = SelectedDoodad(bushChoice)) {
-			brushes["Bush"] = brush->getName();
+		if (auto* brush = SelectedDecoration(bushChoice)) {
+			brushes["Bush"] = ProceduralMap::ProceduralBrushKey(brush);
 		}
-		if (auto* brush = SelectedDoodad(stoneChoice)) {
-			brushes["Stone"] = brush->getName();
+		if (auto* brush = SelectedDecoration(stoneChoice)) {
+			brushes["Stone"] = ProceduralMap::ProceduralBrushKey(brush);
 		}
 		json["brushes"] = std::move(brushes);
 		std::ofstream output(dialog.GetPath().ToStdString(), std::ios::binary | std::ios::trunc);
@@ -1434,9 +1472,9 @@ void ProceduralGeneratorDialog::OnLoadPreset(wxCommandEvent&) {
 		autoFixConnectivity->SetValue(parameters.value("autoFixConnectivity", true));
 		std::vector<std::string> missingBrushes;
 		const auto selectExact = [&missingBrushes](wxChoice* choice, const std::string& name) {
-			const int index = choice->FindString(wxstr(name), true);
-			choice->SetSelection(index == wxNOT_FOUND ? 0 : index);
-			if (index == wxNOT_FOUND) {
+			// A brush name, or "item:<id>" for an item mapped by hand.
+			if (!SelectChoiceBrush(choice, ProceduralMap::FindProceduralBrush(name))) {
+				choice->SetSelection(0);
 				missingBrushes.push_back(name);
 			}
 		};
@@ -1649,14 +1687,10 @@ void ProceduralGeneratorDialog::SelectLearnedBrushes() {
 	if (!learnedStyle) {
 		return;
 	}
-	const auto selectExact = [](wxChoice* choice, const std::string& name) {
-		if (!choice || name.empty()) {
-			return;
-		}
-		const int index = choice->FindString(wxstr(name), true);
-		if (index != wxNOT_FOUND) {
-			choice->SetSelection(index);
-		}
+	const auto selectExact = [this](wxChoice* choice, const std::string& name) {
+		// Learned materials without a brush are "item <name>", mapped back to the
+		// item the area used most for them.
+		SelectChoiceBrush(choice, ProceduralMap::FindProceduralBrush(name, &*learnedStyle));
 	};
 	using ProceduralMap::MaterialRole;
 	selectExact(groundChoices[static_cast<size_t>(MaterialRole::Base)], learnedStyle->grassBrush);

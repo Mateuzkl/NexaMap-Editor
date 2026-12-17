@@ -12,6 +12,7 @@
 #include "ground_brush.h"
 #include "items.h"
 #include "map.h"
+#include "raw_brush.h"
 #include "tile.h"
 #include "wall_brush.h"
 
@@ -268,13 +269,13 @@ namespace ProceduralMap {
 				if (plan.request.replacementMode != ReplacementMode::ReplaceEverything) {
 					RemoveConflictingItems(*newTile, *cell, plan.request.replacementMode);
 				}
-				GroundBrush* ground = brushes.ground(cell->material);
+				Brush* ground = brushes.ground(cell->material);
 				if (!ground) {
 					throw std::runtime_error(std::string("Missing ground brush for ") + MaterialRoleName(cell->material) + ".");
 				}
 				ground->draw(&editor.map, newTile.get(), nullptr);
 				if (!newTile->ground) {
-					throw std::runtime_error(std::string("The selected ground brush '") + ground->getName() + "' did not create a valid ground item.");
+					throw std::runtime_error(std::string("The selected ground '") + ground->getName() + "' did not create a valid ground item.");
 				}
 				if (wasSelected) {
 					newTile->select();
@@ -350,26 +351,34 @@ namespace ProceduralMap {
 					affectedPositions.insert(PositionKey(cell->x, cell->y, cell->z));
 				}
 				for (const auto* cell : affected) {
-					DoodadBrush* brush = (cell->features & FeatureTransition) != 0 ? transition : brushes.decorationFor(cell->features);
+					Brush* brush = (cell->features & FeatureTransition) != 0 ? transition : brushes.decorationFor(cell->features);
 					if (!brush) {
 						continue;
 					}
+					DoodadBrush* doodad = brush->asDoodad();
 					Tile* current = editor.map.getTile(cell->x, cell->y, cell->z);
-					if (!current || (current->isBlocking() && !brush->placeOnBlocking())) {
+					if (!current || (current->isBlocking() && !(doodad && doodad->placeOnBlocking()))) {
 						continue;
 					}
 					auto newTile = std::unique_ptr<Tile>(current->deepCopy(editor.map));
 					const int before = newTile->size();
 					const uint32_t beforeGround = newTile->ground ? newTile->ground->getID() : 0;
-					int variation = static_cast<int>(MixApplyHash(plan.request.seed ^ PositionKey(cell->x, cell->y, cell->z) ^ 0xD00DULL) % static_cast<uint64_t>(std::max(1, brush->getMaxVariation())));
-					brush->draw(&editor.map, newTile.get(), &variation);
+					if (doodad) {
+						int variation = static_cast<int>(MixApplyHash(plan.request.seed ^ PositionKey(cell->x, cell->y, cell->z) ^ 0xD00DULL) % static_cast<uint64_t>(std::max(1, doodad->getMaxVariation())));
+						doodad->draw(&editor.map, newTile.get(), &variation);
+					} else {
+						// An item mapped by hand: RAWBrush reads its parameter as "keep the
+						// items of the same stack order", which the tile's other items need.
+						bool keepStack = true;
+						brush->draw(&editor.map, newTile.get(), &keepStack);
+					}
 					const uint32_t afterGround = newTile->ground ? newTile->ground->getID() : 0;
 					if (newTile->size() == before && beforeGround == afterGround) {
-						throw std::runtime_error(std::string("The selected doodad brush '") + brush->getName() + "' did not create an item.");
+						throw std::runtime_error(std::string("The selected decoration '") + brush->getName() + "' did not create an item.");
 					}
 					newTile->update();
 					objectAction->addChange(newd Change(newTile.release()));
-					if (updateBorders && brush->doNewBorders()) {
+					if (updateBorders && doodad && doodad->doNewBorders()) {
 						for (int offsetY = -1; offsetY <= 1; ++offsetY) {
 							for (int offsetX = -1; offsetX <= 1; ++offsetX) {
 								const int x = cell->x + offsetX;
@@ -427,12 +436,12 @@ namespace ProceduralMap {
 		return false;
 	}
 
-	GroundBrush* ProceduralBrushes::ground(MaterialRole role) const noexcept {
+	Brush* ProceduralBrushes::ground(MaterialRole role) const noexcept {
 		const auto index = static_cast<size_t>(role);
 		return index < grounds.size() ? grounds[index] : nullptr;
 	}
 
-	DoodadBrush* ProceduralBrushes::decorationFor(uint16_t features) const noexcept {
+	Brush* ProceduralBrushes::decorationFor(uint16_t features) const noexcept {
 		if ((features & FeatureTree) != 0 && tree) {
 			return tree;
 		}
@@ -443,6 +452,68 @@ namespace ProceduralMap {
 			return stone;
 		}
 		return (features & (FeatureDecoration | FeatureTree | FeatureBush | FeatureStone)) != 0 ? decoration : nullptr;
+	}
+
+	bool IsProceduralGroundBrush(const Brush* brush) {
+		if (!brush) {
+			return false;
+		}
+		if (brush->isGround()) {
+			return true;
+		}
+		if (!brush->isRaw()) {
+			return false;
+		}
+		const uint32_t id = static_cast<const RAWBrush*>(brush)->getItemID();
+		return g_items.typeExists(id) && g_items[id].isGroundTile();
+	}
+
+	bool IsProceduralDecorationBrush(const Brush* brush) {
+		if (!brush) {
+			return false;
+		}
+		if (brush->isDoodad()) {
+			return const_cast<Brush*>(brush)->asDoodad()->hasSingleObjects(0);
+		}
+		if (!brush->isRaw()) {
+			return false;
+		}
+		const uint32_t id = static_cast<const RAWBrush*>(brush)->getItemID();
+		return g_items.typeExists(id) && !g_items[id].isGroundTile();
+	}
+
+	std::string ProceduralBrushKey(const Brush* brush) {
+		if (!brush) {
+			return {};
+		}
+		if (brush->isRaw()) {
+			return "item:" + std::to_string(static_cast<const RAWBrush*>(brush)->getItemID());
+		}
+		return brush->getName();
+	}
+
+	Brush* FindProceduralBrush(const std::string& key, const LearnedStyle* learned) {
+		if (key.empty()) {
+			return nullptr;
+		}
+		const auto rawOf = [](uint64_t id) -> Brush* {
+			if (id == 0 || id > std::numeric_limits<uint32_t>::max() || !g_items.typeExists(static_cast<uint32_t>(id))) {
+				return nullptr;
+			}
+			return g_items[static_cast<uint32_t>(id)].raw_brush;
+		};
+		if (key.starts_with("item:")) {
+			const std::string digits = key.substr(5);
+			if (digits.empty() || digits.size() > 10 || !std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+				return nullptr;
+			}
+			return rawOf(std::stoull(digits));
+		}
+		if (learned && key.starts_with("item ")) {
+			const auto it = learned->itemIds.find(key);
+			return it == learned->itemIds.end() ? nullptr : rawOf(it->second);
+		}
+		return g_brushes.getBrush(key);
 	}
 
 	void BuildProtectedMask(const Map& map, GenerationRequest& request) {
@@ -481,14 +552,14 @@ namespace ProceduralMap {
 		}
 		for (size_t role = static_cast<size_t>(MaterialRole::Base); role < usedRoles.size(); ++role) {
 			if (usedRoles[role] && !brushes.ground(static_cast<MaterialRole>(role))) {
-				issues.push_back({ IssueSeverity::Error, std::string("Select an active-client ground brush for the ") + MaterialRoleName(static_cast<MaterialRole>(role)) + " material role." });
+				issues.push_back({ IssueSeverity::Error, std::string("Select an active-client ground brush, or map a ground item, for the ") + MaterialRoleName(static_cast<MaterialRole>(role)) + " material role." });
 			}
 		}
 		if (needsWall && !brushes.wall) {
 			issues.push_back({ IssueSeverity::Error, "The plan contains walls, but no active-client WallBrush is selected." });
 		}
 		if (missingDecoration) {
-			issues.push_back({ IssueSeverity::Error, "The plan contains decorations, but no compatible active-client DoodadBrush is selected for them." });
+			issues.push_back({ IssueSeverity::Error, "The plan contains decorations, but no active-client DoodadBrush or item is selected for them." });
 		}
 		if (needsTransition && !brushes.transition) {
 			issues.push_back({ IssueSeverity::Error, "The multi-floor plan requires an explicitly selected stair/ramp/transition DoodadBrush." });
@@ -519,11 +590,14 @@ namespace ProceduralMap {
 			}
 		}
 		const auto loaded = [](const Brush* brush) {
-			return !brush || g_brushes.getBrush(brush->getName()) == brush;
+			return !brush || FindProceduralBrush(ProceduralBrushKey(brush)) == brush;
 		};
 		bool brushesLoaded = loaded(brushes.wall) && loaded(brushes.decoration) && loaded(brushes.tree) && loaded(brushes.bush) && loaded(brushes.stone) && loaded(brushes.transition);
-		for (const GroundBrush* ground : brushes.grounds) {
-			brushesLoaded = brushesLoaded && loaded(ground);
+		for (const Brush* ground : brushes.grounds) {
+			brushesLoaded = brushesLoaded && loaded(ground) && (!ground || IsProceduralGroundBrush(ground));
+		}
+		for (const Brush* decoration : { brushes.decoration, brushes.tree, brushes.bush, brushes.stone }) {
+			brushesLoaded = brushesLoaded && (!decoration || IsProceduralDecorationBrush(decoration));
 		}
 		if (!brushesLoaded) {
 			issues.push_back({ IssueSeverity::Error, "A selected brush is no longer loaded by the active workspace; reopen the generator." });
@@ -551,6 +625,8 @@ namespace ProceduralMap {
 		region.traits.assign(cells, 0);
 		std::map<std::string, uint16_t, std::less<>> groundIndex;
 		std::map<std::pair<uint16_t, std::string>, uint64_t> doodads;
+		// Uses of each item ID behind an "item <name>" ground or doodad.
+		std::map<std::pair<std::string, uint32_t>, uint64_t> itemUses;
 		for (int dy = 0; dy < height; ++dy) {
 			for (int dx = 0; dx < width; ++dx) {
 				const Tile* tile = map.getTile(x0 + dx, y0 + dy, z);
@@ -592,6 +668,9 @@ namespace ProceduralMap {
 							region.groundNames.push_back(std::move(name));
 						}
 						ground = entry->second;
+						if (!brush) {
+							++itemUses[{ region.groundNames[ground], tile->ground->getID() }];
+						}
 					}
 				}
 				for (const Item* item : tile->items) {
@@ -620,18 +699,38 @@ namespace ProceduralMap {
 						continue;
 					}
 					const Brush* doodad = item->getDoodadBrush();
-					if (!doodad) {
-						continue;
+					uint8_t kind = 0;
+					std::string doodadName;
+					if (doodad) {
+						kind = ClassifyDoodadName(doodad->getName()) != 0 ? ClassifyDoodadName(doodad->getName()) : ClassifyDoodadName(item->getName());
+						doodadName = doodad->getName();
+					} else {
+						// Without doodad brushes (custom clients without materials) only items
+						// named as a tree, bush or stone count, as "item <name>".
+						kind = ClassifyDoodadName(item->getName());
+						if (kind == 0) {
+							continue;
+						}
+						doodadName = "item " + item->getName();
+						++itemUses[{ doodadName, item->getID() }];
 					}
 					traits |= LearnDoodad;
-					const uint8_t kind = ClassifyDoodadName(doodad->getName()) != 0 ? ClassifyDoodadName(doodad->getName()) : ClassifyDoodadName(item->getName());
 					traits |= kind == 1 ? LearnTree : kind == 2 ? LearnBush
 						: kind == 3								? LearnStone
 																: 0u;
-					++doodads[{ ground, doodad->getName() }];
+					++doodads[{ ground, std::move(doodadName) }];
 				}
 				region.ground[cell] = ground;
 				region.traits[cell] = traits;
+			}
+		}
+		// The item ID used most per name; the smaller ID on a tie.
+		std::map<std::string, uint64_t, std::less<>> bestUses;
+		for (const auto& [key, uses] : itemUses) {
+			auto [best, added] = bestUses.try_emplace(key.first, uses);
+			if (added || uses > best->second) {
+				best->second = uses;
+				region.itemIds[key.first] = key.second;
 			}
 		}
 		region.doodads.reserve(doodads.size());

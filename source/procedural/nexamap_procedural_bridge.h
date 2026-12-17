@@ -15,6 +15,7 @@
 #include "procedural_map_generator.h"
 
 #include <array>
+#include <map>
 #include <cstdint>
 #include <stop_token>
 #include <string>
@@ -69,6 +70,9 @@ namespace ProceduralMap {
 		// Stacked doodad items by ground and doodad brush name.
 		std::vector<DoodadItems> doodads;
 		std::string client; // workspace client label, kept in the profile only
+		// Ground or doodad named "item <name>" (no brush) -> the item ID it was
+		// placed with most, so a learned material can be mapped back to an item.
+		std::map<std::string, uint32_t, std::less<>> itemIds;
 	};
 
 	enum class LearnedKind : uint8_t {
@@ -91,6 +95,8 @@ namespace ProceduralMap {
 	struct LearnedStyle {
 		SurfaceStyle style;
 		// Workspace brush names the region used most per kind; empty = none clearly.
+		// Without a brush of that kind, the ground or doodad item used most for it,
+		// named "item <name>" (see itemIds).
 		std::string grassBrush, dirtBrush, rockBrush, shoreBrush, waterBrush;
 		std::string treeBrush, bushBrush, stoneBrush;
 		std::vector<LearnedGround> grounds;
@@ -98,6 +104,8 @@ namespace ProceduralMap {
 		uint64_t recognizedTiles = 0;
 		// Proportions of the region, permille of its natural tiles.
 		std::array<uint32_t, 5> sharePermille {}; // grass, dirt, rock, shore, water
+		// Item ID of each "item <name>" material above (from the learning region).
+		std::map<std::string, uint32_t, std::less<>> itemIds;
 	};
 
 	const char* LearnedKindName(LearnedKind kind) noexcept;

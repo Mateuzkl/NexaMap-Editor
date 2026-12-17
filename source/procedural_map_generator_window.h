@@ -95,9 +95,11 @@ private:
 	void UpdateLearnedText();
 	void InvalidatePreview(const wxString& reason);
 	Brush* SelectedBrush(const wxChoice* choice) const;
-	GroundBrush* SelectedGround(ProceduralMap::MaterialRole role) const;
+	Brush* SelectedGround(ProceduralMap::MaterialRole role) const;
 	WallBrush* SelectedWall() const;
 	DoodadBrush* SelectedDoodad(const wxChoice* choice) const;
+	// A DoodadBrush or a non-ground item (custom clients without materials).
+	Brush* SelectedDecoration(const wxChoice* choice) const;
 
 	Editor& editor;
 	int launchFloor = 7;
@@ -171,6 +173,9 @@ private:
 	std::vector<wxString> groundBrushNames;
 	std::vector<wxString> wallBrushNames;
 	std::vector<wxString> doodadBrushNames;
+	// Doodad brushes, then items named as trees, bushes or stones.
+	std::vector<Brush*> decorationBrushes;
+	std::vector<wxString> decorationBrushNames;
 	std::optional<ProceduralMap::GenerationPlan> plan;
 	std::optional<ProceduralMap::GenerationPlan> pendingPlan;
 	std::string workerError;

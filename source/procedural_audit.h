@@ -140,19 +140,32 @@ namespace ProceduralAudit {
 	}
 
 	inline bool IsNaturalGround(const Tile* tile) {
-		const GroundBrush* brush = tile && tile->ground ? tile->ground->getGroundBrush() : nullptr;
-		if (!brush) {
+		if (!tile || !tile->ground) {
 			return false;
 		}
-		const auto kind = ProceduralMap::ClassifyGroundName(brush->getName());
-		return kind <= ProceduralMap::LearnedKind::Water;
+		// Named as ReadLearningRegion names it: the brush, or "item <name>" without one.
+		const GroundBrush* brush = tile->ground->getGroundBrush();
+		const std::string name = brush ? brush->getName() : "item " + tile->ground->getName();
+		return ProceduralMap::ClassifyGroundName(name) <= ProceduralMap::LearnedKind::Water;
 	}
 
 	// The side x side rectangle of floor 7 with the most natural grounds.
 	inline bool FindNaturalRegion(const Map& map, int side, int& bestX, int& bestY) {
 		uint64_t best = 0;
-		for (int y = 0; y + side <= map.getHeight(); y += side / 2) {
-			for (int x = 0; x + side <= map.getWidth(); x += side / 2) {
+		// Bounding box of floor 7, sampled every 32 tiles.
+		int minX = map.getWidth(), minY = map.getHeight(), maxX = 0, maxY = 0;
+		for (int y = 0; y < map.getHeight(); y += 32) {
+			for (int x = 0; x < map.getWidth(); x += 32) {
+				if (map.getTile(x, y, 7)) {
+					minX = std::min(minX, x);
+					minY = std::min(minY, y);
+					maxX = std::max(maxX, x);
+					maxY = std::max(maxY, y);
+				}
+			}
+		}
+		for (int y = std::max(0, minY - side); y + side <= std::min(map.getHeight(), maxY + side); y += side / 4) {
+			for (int x = std::max(0, minX - side); x + side <= std::min(map.getWidth(), maxX + side); x += side / 4) {
 				uint64_t score = 0;
 				for (int sy = y; sy < y + side; sy += 4) {
 					for (int sx = x; sx < x + side; sx += 4) {
@@ -214,20 +227,48 @@ namespace ProceduralAudit {
 		return nullptr;
 	}
 
-	inline GroundBrush* GroundOf(const std::string& learned, std::initializer_list<const char*> keywords) {
-		Brush* brush = ByName(learned);
-		if (!brush || !brush->isGround()) {
-			brush = ByKeyword(keywords, true);
+	// The first item whose name holds a keyword (keyword order, then ID order), as
+	// the generator window suggests items when the workspace has no brushes.
+	inline Brush* ItemByKeyword(std::initializer_list<const char*> keywords, bool ground) {
+		for (const char* keyword : keywords) {
+			Brush* found = nullptr;
+			g_items.forEachItemType([&](const ItemType& type) {
+				if (found || !type.raw_brush || type.isGroundTile() != ground || (!ground && ProceduralMap::ClassifyDoodadName(type.name) == 0)) {
+					return;
+				}
+				std::string lower = type.name;
+				std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+				if (lower.find(keyword) != std::string::npos) {
+					found = type.raw_brush;
+				}
+			});
+			if (found) {
+				return found;
+			}
 		}
-		return brush && brush->isGround() ? brush->asGround() : nullptr;
+		return nullptr;
 	}
 
-	inline DoodadBrush* DoodadOf(const std::string& learned, std::initializer_list<const char*> keywords) {
-		Brush* brush = ByName(learned);
-		if (!brush || !brush->isDoodad()) {
+	inline Brush* GroundOf(const std::string& learned, const ProceduralMap::LearnedStyle& style, std::initializer_list<const char*> keywords) {
+		Brush* brush = ProceduralMap::FindProceduralBrush(learned, &style);
+		if (!ProceduralMap::IsProceduralGroundBrush(brush)) {
+			brush = ByKeyword(keywords, true);
+		}
+		if (!ProceduralMap::IsProceduralGroundBrush(brush)) {
+			brush = ItemByKeyword(keywords, true);
+		}
+		return ProceduralMap::IsProceduralGroundBrush(brush) ? brush : nullptr;
+	}
+
+	inline Brush* DoodadOf(const std::string& learned, const ProceduralMap::LearnedStyle& style, std::initializer_list<const char*> keywords) {
+		Brush* brush = ProceduralMap::FindProceduralBrush(learned, &style);
+		if (!ProceduralMap::IsProceduralDecorationBrush(brush)) {
 			brush = ByKeyword(keywords, false);
 		}
-		return brush && brush->isDoodad() ? brush->asDoodad() : nullptr;
+		if (!ProceduralMap::IsProceduralDecorationBrush(brush)) {
+			brush = ItemByKeyword(keywords, false);
+		}
+		return ProceduralMap::IsProceduralDecorationBrush(brush) ? brush : nullptr;
 	}
 
 	inline ProceduralMap::GenerationRequest SurfaceRequest(const Map& map, int x0, int y0, int z, int side, const ProceduralMap::SurfaceStyle& style, uint64_t seed, ProceduralMap::ReplacementMode mode) {
@@ -274,6 +315,24 @@ namespace ProceduralAudit {
 		Map& map = editor->map;
 		std::cout << "[procedural] map " << map.getWidth() << "x" << map.getHeight() << " tiles=" << map.getTileCount() << " open_ms=" << Ms(openStart) << std::endl;
 		Memory("after_open");
+		{
+			size_t grounds = 0;
+			size_t doodads = 0;
+			size_t walls = 0;
+			std::string sample;
+			for (const auto& [name, brush] : g_brushes.getMap()) {
+				if (!brush) {
+					continue;
+				}
+				grounds += brush->isGround() ? 1 : 0;
+				doodads += brush->isDoodad() ? 1 : 0;
+				walls += brush->isWall() ? 1 : 0;
+				if (brush->isGround() && sample.size() < 400) {
+					sample += "'" + brush->getName() + "' ";
+				}
+			}
+			std::cout << "[procedural] brushes total=" << g_brushes.getMap().size() << " ground=" << grounds << " doodad=" << doodads << " wall=" << walls << " sample: " << sample << std::endl;
+		}
 
 		// 1. Learn the style of the most natural 256 x 256 area of floor 7.
 		int learnX = 0;
@@ -307,18 +366,18 @@ namespace ProceduralAudit {
 
 		ProceduralMap::ProceduralBrushes brushes;
 		using ProceduralMap::MaterialRole;
-		brushes.grounds[static_cast<size_t>(MaterialRole::Base)] = GroundOf(learned.grassBrush, { "grass" });
-		brushes.grounds[static_cast<size_t>(MaterialRole::Secondary)] = GroundOf(learned.dirtBrush, { "dirt", "earth" });
-		brushes.grounds[static_cast<size_t>(MaterialRole::Rock)] = GroundOf(learned.rockBrush, { "mountain", "rock" });
-		brushes.grounds[static_cast<size_t>(MaterialRole::Accent)] = GroundOf(learned.shoreBrush, { "sand", "beach" });
-		brushes.grounds[static_cast<size_t>(MaterialRole::Water)] = GroundOf(learned.waterBrush, { "sea", "water" });
-		brushes.grounds[static_cast<size_t>(MaterialRole::Path)] = GroundOf({}, { "cobblestone", "road", "dirt", "earth" });
-		brushes.tree = DoodadOf(learned.treeBrush, { "tree" });
-		brushes.bush = DoodadOf(learned.bushBrush, { "bush" });
-		brushes.stone = DoodadOf(learned.stoneBrush, { "stone", "rock" });
+		brushes.grounds[static_cast<size_t>(MaterialRole::Base)] = GroundOf(learned.grassBrush, learned, { "grass" });
+		brushes.grounds[static_cast<size_t>(MaterialRole::Secondary)] = GroundOf(learned.dirtBrush, learned, { "dirt", "earth" });
+		brushes.grounds[static_cast<size_t>(MaterialRole::Rock)] = GroundOf(learned.rockBrush, learned, { "mountain", "rock" });
+		brushes.grounds[static_cast<size_t>(MaterialRole::Accent)] = GroundOf(learned.shoreBrush, learned, { "sand", "beach" });
+		brushes.grounds[static_cast<size_t>(MaterialRole::Water)] = GroundOf(learned.waterBrush, learned, { "sea", "water" });
+		brushes.grounds[static_cast<size_t>(MaterialRole::Path)] = GroundOf({}, learned, { "cobblestone", "road", "dirt", "earth" });
+		brushes.tree = DoodadOf(learned.treeBrush, learned, { "tree" });
+		brushes.bush = DoodadOf(learned.bushBrush, learned, { "bush" });
+		brushes.stone = DoodadOf(learned.stoneBrush, learned, { "stone", "rock" });
 		brushes.decoration = brushes.tree ? brushes.tree : brushes.bush;
 		for (size_t role = static_cast<size_t>(MaterialRole::Base); role < static_cast<size_t>(MaterialRole::Count); ++role) {
-			std::cout << "[procedural] brush " << ProceduralMap::MaterialRoleName(static_cast<MaterialRole>(role)) << "='" << (brushes.grounds[role] ? brushes.grounds[role]->getName() : std::string("MISSING")) << "'" << std::endl;
+			std::cout << "[procedural] brush " << ProceduralMap::MaterialRoleName(static_cast<MaterialRole>(role)) << "='" << (brushes.grounds[role] ? ProceduralMap::ProceduralBrushKey(brushes.grounds[role]) + " " + brushes.grounds[role]->getName() : std::string("MISSING")) << "'" << std::endl;
 		}
 		std::cout << "[procedural] brush tree='" << (brushes.tree ? brushes.tree->getName() : "MISSING") << "' bush='" << (brushes.bush ? brushes.bush->getName() : "MISSING") << "' stone='" << (brushes.stone ? brushes.stone->getName() : "MISSING") << "'" << std::endl;
 

@@ -212,7 +212,8 @@ namespace mcp {
 
 		Json StyleSchema() {
 			Json properties = Json::object();
-			for (const auto& [key, value] : StyleJson(PM::SurfaceStyle {}).items()) {
+			const Json defaults = StyleJson(PM::SurfaceStyle {});
+			for (const auto& [key, value] : defaults.items()) {
 				if (value.is_boolean()) {
 					properties[key] = { { "type", "boolean" } };
 				} else {
@@ -284,12 +285,13 @@ namespace mcp {
 				if (name.empty()) {
 					return nullptr;
 				}
-				try {
-					return FindBrush(name);
-				} catch (const Error&) {
+				// A brush name, "item:<id>" for an item mapped by hand, or a learned
+				// "item <name>" material.
+				Brush* brush = PM::FindProceduralBrush(name, learned ? &*learned : nullptr);
+				if (!brush) {
 					unresolved.push_back(std::string(key) + ": " + name);
-					return nullptr;
 				}
+				return brush;
 			};
 			const std::map<PM::MaterialRole, std::string> learnedRoles {
 				{ PM::MaterialRole::Base, learnedName(&PM::LearnedStyle::grassBrush) },
@@ -303,17 +305,17 @@ namespace mcp {
 				const auto fallback = learnedRoles.find(materialRole);
 				const char* key = PM::MaterialRoleName(materialRole);
 				Brush* brush = lookup(key, nameFor(key, fallback == learnedRoles.end() ? std::string {} : fallback->second));
-				if (brush && !brush->isGround()) {
-					throw Error(std::string("brushes.") + key + " is not a ground brush");
+				if (brush && !PM::IsProceduralGroundBrush(brush)) {
+					throw Error(std::string("brushes.") + key + " is neither a ground brush nor a ground item");
 				}
-				brushes.grounds[role] = brush ? brush->asGround() : nullptr;
+				brushes.grounds[role] = brush;
 			}
-			const auto doodad = [&](const char* key, const std::string& fallback) -> DoodadBrush* {
+			const auto decoration = [&](const char* key, const std::string& fallback) -> Brush* {
 				Brush* brush = lookup(key, nameFor(key, fallback));
-				if (brush && !brush->isDoodad()) {
-					throw Error(std::string("brushes.") + key + " is not a doodad brush");
+				if (brush && !PM::IsProceduralDecorationBrush(brush)) {
+					throw Error(std::string("brushes.") + key + " is neither a doodad brush nor a non-ground item");
 				}
-				return brush ? brush->asDoodad() : nullptr;
+				return brush;
 			};
 			if (Brush* wall = lookup("wall", nameFor("wall", {}))) {
 				if (!wall->isWall()) {
@@ -321,20 +323,25 @@ namespace mcp {
 				}
 				brushes.wall = wall->asWall();
 			}
-			brushes.decoration = doodad("decoration", {});
-			brushes.tree = doodad("tree", learnedName(&PM::LearnedStyle::treeBrush));
-			brushes.bush = doodad("bush", learnedName(&PM::LearnedStyle::bushBrush));
-			brushes.stone = doodad("stone", learnedName(&PM::LearnedStyle::stoneBrush));
-			brushes.transition = doodad("transition", {});
+			brushes.decoration = decoration("decoration", {});
+			brushes.tree = decoration("tree", learnedName(&PM::LearnedStyle::treeBrush));
+			brushes.bush = decoration("bush", learnedName(&PM::LearnedStyle::bushBrush));
+			brushes.stone = decoration("stone", learnedName(&PM::LearnedStyle::stoneBrush));
+			if (Brush* transition = lookup("transition", nameFor("transition", {}))) {
+				if (!transition->isDoodad()) {
+					throw Error("brushes.transition is not a doodad brush");
+				}
+				brushes.transition = transition->asDoodad();
+			}
 			return brushes;
 		}
 
 		Json BrushNamesJson(const PM::ProceduralBrushes& brushes) {
 			Json result = Json::object();
 			for (size_t role = static_cast<size_t>(PM::MaterialRole::Base); role < static_cast<size_t>(PM::MaterialRole::Count); ++role) {
-				result[PM::MaterialRoleName(static_cast<PM::MaterialRole>(role))] = brushes.grounds[role] ? Json(brushes.grounds[role]->getName()) : Json(nullptr);
+				result[PM::MaterialRoleName(static_cast<PM::MaterialRole>(role))] = brushes.grounds[role] ? Json(PM::ProceduralBrushKey(brushes.grounds[role])) : Json(nullptr);
 			}
-			const auto name = [](const Brush* brush) { return brush ? Json(brush->getName()) : Json(nullptr); };
+			const auto name = [](const Brush* brush) { return brush ? Json(PM::ProceduralBrushKey(brush)) : Json(nullptr); };
 			result["wall"] = name(brushes.wall);
 			result["decoration"] = name(brushes.decoration);
 			result["tree"] = name(brushes.tree);
@@ -525,6 +532,8 @@ namespace mcp {
 				{ "style", StyleJson(learned.style) },
 				{ "brushes", { { "Base", learned.grassBrush }, { "Secondary", learned.dirtBrush }, { "Rock", learned.rockBrush }, { "Accent", learned.shoreBrush }, { "Water", learned.waterBrush }, { "tree", learned.treeBrush }, { "bush", learned.bushBrush }, { "stone", learned.stoneBrush } } },
 				{ "grounds", std::move(grounds) },
+				// "item <name>" materials -> the item ID they map to (pass either in brushes).
+				{ "itemIds", learned.itemIds },
 			};
 		}
 
