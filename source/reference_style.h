@@ -48,14 +48,14 @@ struct ReferenceTileCell {
 struct ReferenceRenderCell {
 	int32_t localX = 0;
 	int32_t localY = 0;
-	std::vector<uint16_t> clientIds; ///< Ground first, then visible items in stack order.
+	std::vector<uint32_t> clientIds; ///< Ground first, then visible items in stack order.
 };
 
 /// Observed usage of a single item ID in the reference.
 struct ReferenceItemUsage {
-	uint16_t activeId = 0; ///< The ID as it appears in the map (server or client).
-	uint16_t serverId = 0;
-	uint16_t clientId = 0;
+	uint32_t activeId = 0; ///< The ID as it appears in the map (server or client).
+	uint32_t serverId = 0;
+	uint32_t clientId = 0;
 	std::string name;
 	std::string category; ///< ground, border, wall, door, carpet, table, doodad, item
 	size_t count = 0;
@@ -71,7 +71,7 @@ struct ReferenceBrushUsage {
 	std::string kind; ///< ground, wall, door, carpet, table, doodad, raw
 	size_t count = 0;
 	double ratio = 0.0;
-	uint16_t lookId = 0;
+	uint32_t lookId = 0;
 	bool needBorders = false;
 	bool hasVariations = false;
 	std::vector<std::string> tilesets;
@@ -83,8 +83,8 @@ struct ReferenceGroundFamily {
 	std::string brush;
 	bool knownBrush = false;
 	uint32_t brushId = 0;
-	uint16_t representativeItemId = 0;
-	std::vector<uint16_t> itemIds;
+	uint32_t representativeItemId = 0;
+	std::vector<uint32_t> itemIds;
 	size_t tiles = 0;
 	double ratio = 0.0;
 };
@@ -94,7 +94,7 @@ struct ReferenceGroundTransition {
 	std::string groundA;
 	std::string groundB;
 	size_t contacts = 0;
-	std::vector<uint16_t> borderItemIds;
+	std::vector<uint32_t> borderItemIds;
 	std::vector<std::string> borderAlignments;
 };
 

@@ -38,11 +38,11 @@ TableBrush::~TableBrush() {
 
 bool TableBrush::load(pugi::xml_node node, wxArrayString& warnings) {
 	if (const pugi::xml_attribute attribute = node.attribute("server_lookid")) {
-		look_id = g_items[xmlAttributeAsUint16(attribute)].clientID;
+		look_id = g_items[xmlAttributeAsUint32(attribute)].clientID;
 	}
 
 	if (look_id == 0) {
-		look_id = xmlAttributeAsUint16(node.attribute("lookid"));
+		look_id = xmlAttributeAsUint32(node.attribute("lookid"));
 	}
 
 	for (pugi::xml_node childNode = node.first_child(); childNode; childNode = childNode.next_sibling()) {
@@ -81,7 +81,7 @@ bool TableBrush::load(pugi::xml_node node, wxArrayString& warnings) {
 				continue;
 			}
 
-			const uint16_t id = xmlAttributeAsUint16(subChildNode.attribute("id"));
+			const uint32_t id = xmlAttributeAsUint32(subChildNode.attribute("id"));
 			if (id == 0) {
 				warnings.push_back("Could not read id tag of item node\n");
 				break;
@@ -139,7 +139,7 @@ void TableBrush::draw(BaseMap* map, Tile* tile, void* parameter) {
 		return;
 	}
 	int chance = random(1, tn.total_chance);
-	uint16_t type = 0;
+	uint32_t type = 0;
 
 	for (std::vector<TableType>::const_iterator table_iter = tn.items.begin(); table_iter != tn.items.end(); ++table_iter) {
 		if (chance <= table_iter->chance) {
@@ -247,7 +247,7 @@ void TableBrush::doTables(BaseMap* map, Tile* tile) {
 		}
 
 		int32_t chance = random(1, tn.total_chance);
-		uint16_t id = 0;
+		uint32_t id = 0;
 
 		for (const TableType& tableType : tn.items) {
 			if (chance <= tableType.chance) {

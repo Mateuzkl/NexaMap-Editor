@@ -70,7 +70,7 @@ bool UnreachableCleaner::isWalkableViewpoint(const Tile* tile) const {
 	}
 
 	const Item* ground = tile->ground;
-	const uint16_t groundId = ground->getID();
+	const uint32_t groundId = ground->getID();
 	const ItemType& groundType = g_items[groundId];
 
 	// Ground must be a real ground tile

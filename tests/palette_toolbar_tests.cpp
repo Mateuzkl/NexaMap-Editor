@@ -17,6 +17,7 @@
 
 #include "palette_model.h"
 
+#include <chrono>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -72,6 +73,38 @@ int main() {
 	TestItem b5("Water", 50, 2050);
 	TestItem b6("ancient stone", 300, 2300);
 	TestItem bCreature("Demon", 999, 0, 35); // LookType 35
+
+	{
+		constexpr uint32_t count = 110000;
+		std::vector<TestItem> entries;
+		entries.reserve(count);
+		for (uint32_t index = 0; index < count; ++index) {
+			entries.emplace_back("Workspace asset " + std::to_string(index), 65536 + index);
+		}
+		entries.back().clientId = UINT32_MAX;
+		std::vector<const TestItem*> items;
+		items.reserve(entries.size());
+		for (const auto& entry : entries) {
+			items.push_back(&entry);
+		}
+
+		const auto started = std::chrono::steady_clock::now();
+		const auto found = PaletteModel::FilterItems(
+			items, "4294967295",
+			[](const TestItem* entry) { return entry->getName(); },
+			[](const TestItem* entry) {
+				PaletteModel::SearchIDs ids;
+				ids.push_back(entry->id);
+				if (entry->clientId) {
+					ids.push_back(entry->clientId);
+				}
+				return ids;
+			}
+		);
+		check(found.size() == 1 && found.front() == &entries.back(), "wide client ID search in a 110,000-item catalog");
+		std::cout << "Sparse ID search over " << count << " entries: "
+				  << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() << " ms\n";
+	}
 
 	// -----------------------------------------------------------------------
 	// 1. Sorting Tests (Using Production PaletteModel::SortItems)

@@ -76,7 +76,7 @@ namespace {
 			dc.SetBrush(wxBrush(wxColour(60, 80, 100)));
 			dc.DrawRectangle(drawX, drawY, tileSize, tileSize);
 			if (compatibleSprites) {
-				for (uint16_t clientId : cell.clientIds) {
+				for (uint32_t clientId : cell.clientIds) {
 					if (clientId != 0) {
 						if (Sprite* sprite = g_gui.gfx.getSprite(clientId)) {
 							sprite->DrawTo(&dc, tileSize <= 16 ? SPRITE_SIZE_16x16 : SPRITE_SIZE_32x32, drawX, drawY, tileSize, tileSize);
@@ -433,7 +433,7 @@ void ReferenceStyleWindow::OnCopyReferenceData(wxCommandEvent& WXUNUSED(event)) 
 	for (const auto& family : snapshot->groundFamilies) {
 		output << "Name: " << family.name << " | Representative ID: " << family.representativeItemId
 			   << " | Tiles: " << family.tiles << " | Ratio: " << family.ratio << " | Observed IDs:";
-		for (uint16_t id : family.itemIds) {
+		for (uint32_t id : family.itemIds) {
 			output << ' ' << id;
 		}
 		output << '\n';
@@ -441,7 +441,7 @@ void ReferenceStyleWindow::OnCopyReferenceData(wxCommandEvent& WXUNUSED(event)) 
 	output << "\n[BORDER TRANSITIONS]\n";
 	for (const auto& transition : snapshot->transitions) {
 		output << "Ground A: " << transition.groundA << " | Ground B: " << transition.groundB << " | Border IDs:";
-		for (uint16_t id : transition.borderItemIds) {
+		for (uint32_t id : transition.borderItemIds) {
 			output << ' ' << id;
 		}
 		output << " | Alignments:";

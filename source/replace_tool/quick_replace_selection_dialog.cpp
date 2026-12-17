@@ -132,18 +132,11 @@ public:
 		SetSize(FromDIP(wxSize(760, 580)));
 		CentreOnParent();
 
-		const size_t storedMaximum = g_items.items.size() > 0 ? g_items.items.size() - 1 : 0;
-		const size_t maximumId = std::min<size_t>(std::max<size_t>(g_items.getMaxID(), storedMaximum), std::numeric_limits<uint16_t>::max());
-		allItems_.reserve(maximumId);
-		std::unordered_map<uint16_t, ReplaceLibraryItem> itemsByClientId;
+		std::unordered_map<uint32_t, ReplaceLibraryItem> itemsByClientId;
 		std::unordered_map<DoodadBrush*, ReplaceLibraryItem> firstItemByDoodad;
-		for (size_t id = 1; id <= maximumId; ++id) {
-			if (!g_items.typeExists(static_cast<int>(id))) {
-				continue;
-			}
-			const ItemType& type = g_items.getItemType(static_cast<int>(id));
+		std::as_const(g_items).forEachItemType([&](const ItemType& type) {
 			if (type.id == 0 || type.clientID == 0 || type.isMetaItem()) {
-				continue;
+				return;
 			}
 			ReplaceLibraryItem item;
 			item.key = type.id;
@@ -157,7 +150,7 @@ public:
 			if (type.raw_brush != nullptr && (!categoryOnly_ || ClassifyItemType(type) == sourceCategory_)) {
 				allItems_.push_back(item);
 			}
-		}
+		});
 
 		if (categoryOnly_ && sourceCategory_ == QuickReplaceCategory::Doodad) {
 			allItems_.clear();
@@ -172,11 +165,11 @@ public:
 					return;
 				}
 				ReplaceLibraryItem choice = representative->second;
-				if (const auto look = itemsByClientId.find(static_cast<uint16_t>(brush->getLookID())); look != itemsByClientId.end()) {
+				if (const auto look = itemsByClientId.find(static_cast<uint32_t>(brush->getLookID())); look != itemsByClientId.end()) {
 					choice = look->second;
 				}
 				choice.key = choiceKey++;
-				choice.clientId = static_cast<uint16_t>(brush->getLookID());
+				choice.clientId = static_cast<uint32_t>(brush->getLookID());
 				if (!brush->getName().empty()) {
 					choice.name = brush->getName();
 				}
@@ -208,7 +201,7 @@ public:
 		showTechnical_->Unbind(wxEVT_CHECKBOX, &QuickReplacementPickerDialog::OnTechnicalFilterChanged, this);
 	}
 
-	uint16_t GetResultId() const {
+	uint32_t GetResultId() const {
 		return resultId_;
 	}
 
@@ -256,7 +249,7 @@ private:
 	wxButton* chooseButton_ = nullptr;
 	std::vector<ReplaceLibraryItem> allItems_;
 	std::unordered_map<uint32_t, DoodadBrush*> doodadBrushes_;
-	uint16_t resultId_ = 0;
+	uint32_t resultId_ = 0;
 	DoodadBrush* resultDoodadBrush_ = nullptr;
 };
 
@@ -479,7 +472,7 @@ void QuickReplaceSelectionDialog::UpdateTargetPreview() {
 		return;
 	}
 	const ItemType& type = g_items.getItemType(targetId_);
-	afterSprite_->SetSprite(targetDoodadBrush_ ? static_cast<uint16_t>(targetDoodadBrush_->getLookID()) : type.clientID);
+	afterSprite_->SetSprite(targetDoodadBrush_ ? targetDoodadBrush_->getLookID() : static_cast<int64_t>(type.clientID));
 	wxString details = wxString::Format("ID %u\n", targetId_);
 	details << wxString::FromUTF8(targetDoodadBrush_ && !targetDoodadBrush_->getName().empty() ? targetDoodadBrush_->getName() : (type.name.empty() ? "Unnamed item" : type.name)) << "\n";
 	details << wxString::FromUTF8(QuickReplaceCategoryName(targetCategory_));
@@ -524,7 +517,7 @@ void QuickReplaceSelectionDialog::OnChooseReplacement(wxCommandEvent& WXUNUSED(e
 	if (dialog.ShowModal() != wxID_OK) {
 		return;
 	}
-	const uint16_t selectedId = dialog.GetResultId();
+	const uint32_t selectedId = dialog.GetResultId();
 	const ItemType& selectedType = g_items.getItemType(selectedId);
 	if (selectedId == 0 || selectedType.id == 0) {
 		SetStatus("The selected replacement item is not available in the current item database.", true);

@@ -39,7 +39,7 @@ SpawnBrush::~SpawnBrush() {
 	////
 }
 
-int SpawnBrush::getLookID() const {
+int64_t SpawnBrush::getLookID() const {
 	return 0;
 }
 

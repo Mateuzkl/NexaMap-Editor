@@ -3,6 +3,7 @@
 
 #include "client_assets.h"
 #include "client_version.h"
+#include "server_workspace.h"
 
 #include <cstdint>
 #include <memory>
@@ -42,6 +43,9 @@ private:
 	bool canaryCrystalAssetsLoaded = false;
 	uint64_t loadedWorkspaceGeneration = 0;
 	ClientAssets::State clientAssetsState;
+	std::vector<ResourceFingerprint> assetFingerprints;
+	std::vector<ResourceFingerprint> pendingAssetFingerprints;
+	std::vector<ResourceFingerprint> reportedAssetFingerprints;
 
 	Brush* currentBrush = nullptr;
 	Brush* previousBrush = nullptr;

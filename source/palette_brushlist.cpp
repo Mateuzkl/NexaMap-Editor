@@ -169,6 +169,54 @@ BrushPalettePanel::~BrushPalettePanel() {
 	}
 }
 
+void BrushPalettePanel::SyncTilesetPages(const TilesetContainer& tilesets) {
+	if (!choicebook) {
+		return;
+	}
+	// Pages follow the container's name order, as in the constructor.
+	size_t position = 0;
+	bool added = false;
+	for (const auto& [name, tileset] : tilesets) {
+		const TilesetCategory* tcg = tileset ? tileset->getCategory(palette_type) : nullptr;
+		const wxString label = wxstr(name);
+		if (position < choicebook->GetPageCount() && choicebook->GetPageText(position) == label) {
+			++position;
+			continue;
+		}
+		if (!tcg || tcg->size() == 0) {
+			continue;
+		}
+		bool present = false;
+		for (size_t page = 0; page < choicebook->GetPageCount(); ++page) {
+			if (choicebook->GetPageText(page) == label) {
+				present = true;
+				break;
+			}
+		}
+		if (present) {
+			continue;
+		}
+		auto* panel = newd BrushPanel(choicebook);
+		panel->AssignTileset(tcg);
+		if (m_listType) {
+			panel->SetListType(*m_listType);
+		}
+		if (m_hasSort) {
+			panel->SetSort(m_sortKey, m_sortDir);
+		}
+		panel->SetShowLabels(m_showLabels);
+		if (m_hasTileSizeOverride) {
+			panel->SetTileSize(m_tileSize);
+		}
+		choicebook->InsertPage(position++, panel, label);
+		added = true;
+	}
+	if (added) {
+		m_globalResults.clear();
+		Layout();
+	}
+}
+
 void BrushPalettePanel::InvalidateContents() {
 	if (!choicebook) {
 		return;
@@ -215,6 +263,7 @@ void BrushPalettePanel::SetListType(BrushListType ltype) {
 	if (!choicebook) {
 		return;
 	}
+	m_listType = ltype;
 	if (!m_hasTileSizeOverride) {
 		if (ltype == BRUSHLIST_SMALL_ICONS) {
 			m_tileSize = 16;
@@ -231,21 +280,14 @@ void BrushPalettePanel::SetListType(BrushListType ltype) {
 }
 
 void BrushPalettePanel::SetListType(const wxString& ltype) {
-	if (!choicebook) {
-		return;
-	}
-	if (!m_hasTileSizeOverride) {
-		if (ltype == "small icons") {
-			m_tileSize = 16;
-		} else if (ltype == "large icons") {
-			m_tileSize = 32;
-		}
-	}
-	for (size_t iz = 0; iz < choicebook->GetPageCount(); ++iz) {
-		auto* panel = dynamic_cast<BrushPanel*>(choicebook->GetPage(iz));
-		if (panel) {
-			panel->SetListType(ltype);
-		}
+	if (ltype == "small icons") {
+		SetListType(BRUSHLIST_SMALL_ICONS);
+	} else if (ltype == "large icons") {
+		SetListType(BRUSHLIST_LARGE_ICONS);
+	} else if (ltype == "listbox") {
+		SetListType(BRUSHLIST_LISTBOX);
+	} else if (ltype == "textlistbox") {
+		SetListType(BRUSHLIST_TEXT_LISTBOX);
 	}
 }
 
@@ -650,12 +692,15 @@ void BrushPalettePanel::ApplyFilter() {
 	}
 
 	if (m_filterAll && !m_filterQuery.empty() && m_tilesets) {
-		m_globalResults = PaletteModel::AggregateGlobalBrushes(*m_tilesets, palette_type);
+		if (m_globalResults.empty() || m_globalResultsRevision != g_materials.getPaletteRevision()) {
+			m_globalResults = PaletteModel::AggregateGlobalBrushes(*m_tilesets, palette_type);
+			m_globalResultsRevision = g_materials.getPaletteRevision();
+		}
 		std::vector<Brush*> matchingBrushes;
 		matchingBrushes.reserve(m_globalResults.size());
 		std::string queryLower = PaletteModel::NormalizeQuery(m_filterQuery);
 		for (const auto& res : m_globalResults) {
-			if (res.brush && PaletteModel::BrushMatchesQuery(res.brush, queryLower)) {
+			if (PaletteModel::IndexedBrushMatchesQuery(res, queryLower)) {
 				matchingBrushes.push_back(res.brush);
 			}
 		}
@@ -1134,9 +1179,10 @@ void BrushIconBox::UpdateLayout() {
 
 void BrushIconBox::UpdateDisplayedBrushes() {
 	Brush* selectedBefore = GetSelectedBrush();
-	const std::vector<Brush*>& src = has_override_brushes ? override_brushes : (tileset ? tileset->brushlist : std::vector<Brush*>());
+	static const std::vector<Brush*> empty;
+	const std::vector<Brush*>& src = has_override_brushes ? override_brushes : (tileset ? tileset->brushlist : empty);
 
-	displayed_brushes = PaletteModel::FilterBrushes(src, filter_query);
+	displayed_brushes = has_override_brushes ? src : PaletteModel::FilterBrushes(src, filter_query);
 
 	if (has_sort) {
 		PaletteModel::SortBrushes(displayed_brushes, sort_key, sort_dir);
@@ -1534,9 +1580,10 @@ BrushListBox::~BrushListBox() {
 
 void BrushListBox::UpdateDisplayedBrushes() {
 	Brush* selectedBefore = GetSelectedBrush();
-	const std::vector<Brush*>& src = has_override_brushes ? override_brushes : (tileset ? tileset->brushlist : std::vector<Brush*>());
+	static const std::vector<Brush*> empty;
+	const std::vector<Brush*>& src = has_override_brushes ? override_brushes : (tileset ? tileset->brushlist : empty);
 
-	displayed_brushes = PaletteModel::FilterBrushes(src, filter_query);
+	displayed_brushes = has_override_brushes ? src : PaletteModel::FilterBrushes(src, filter_query);
 
 	if (has_sort) {
 		PaletteModel::SortBrushes(displayed_brushes, sort_key, sort_dir);

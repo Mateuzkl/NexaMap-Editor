@@ -67,7 +67,7 @@ std::vector<Tile*> CollectReplaceScopeTiles(Map& map, Selection& selection, Repl
 }
 
 std::vector<ServerItemId> CollectVisibleServerItemIds(const std::vector<Tile*>& tiles) {
-	std::set<uint16_t> uniqueIds;
+	std::set<uint32_t> uniqueIds;
 	for (const Tile* tile : tiles) {
 		if (!tile) {
 			continue;
@@ -84,7 +84,7 @@ std::vector<ServerItemId> CollectVisibleServerItemIds(const std::vector<Tile*>& 
 
 	std::vector<ServerItemId> result;
 	result.reserve(uniqueIds.size());
-	for (uint16_t id : uniqueIds) {
+	for (uint32_t id : uniqueIds) {
 		if (id != 0) {
 			result.emplace_back(id);
 		}

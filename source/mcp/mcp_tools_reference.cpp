@@ -99,7 +99,7 @@ namespace mcp {
 					dc.DrawRectangle(drawX, drawY, tileSize, tileSize);
 				}
 				if (!g_gui.gfx.isUnloaded()) {
-					for (uint16_t clientId : cell.clientIds) {
+					for (uint32_t clientId : cell.clientIds) {
 						if (clientId != 0) {
 							if (Sprite* sprite = g_gui.gfx.getSprite(clientId)) {
 								sprite->DrawTo(&dc, tileSize <= 16 ? SPRITE_SIZE_16x16 : SPRITE_SIZE_32x32, drawX, drawY, tileSize, tileSize);

@@ -335,6 +335,7 @@ void Settings::IO(IOMode mode) {
 	String(WORKSPACE_ITEMS_XML_PATH, "");
 	String(WORKSPACE_APPEARANCES_PATH, "");
 	Int(WORKSPACE_ITEM_ID_MODE, 0);
+	String(WORKSPACE_CLIENT_SERVER_ROOT, "");
 
 	section("Graphics");
 	Int(TEXTURE_MANAGEMENT, 1);

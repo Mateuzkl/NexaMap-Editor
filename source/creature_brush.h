@@ -44,7 +44,7 @@ public:
 		return creature_type;
 	}
 
-	int getLookID() const override; // We don't have a look type, this will always return 0
+	int64_t getLookID() const override; // We don't have a look type, this will always return 0
 	std::string getName() const override;
 	bool oneSizeFitsAll() const override {
 		return true;

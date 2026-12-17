@@ -41,7 +41,7 @@ DCButton::DCButton() :
 	SetSprite(0);
 }
 
-DCButton::DCButton(wxWindow* parent, wxWindowID id, wxPoint pos, int type, RenderSize sz, int sprite_id) :
+DCButton::DCButton(wxWindow* parent, wxWindowID id, wxPoint pos, int type, RenderSize sz, int64_t sprite_id) :
 	wxPanel(parent, id, pos, (sz == RENDER_SIZE_128x128 ? wxSize(132, 132) : sz == RENDER_SIZE_64x64 ? wxSize(68, 68)
 								  : sz == RENDER_SIZE_32x32											 ? wxSize(36, 36)
 																									 : wxSize(20, 20))),
@@ -57,7 +57,7 @@ DCButton::~DCButton() {
 	////
 }
 
-void DCButton::SetSprite(int _sprid) {
+void DCButton::SetSprite(int64_t _sprid) {
 	if (_sprid != 0) {
 		sprite = g_gui.gfx.getSprite(_sprid);
 	} else {

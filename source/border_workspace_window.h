@@ -19,19 +19,20 @@ class wxCloseEvent;
 class wxListBox;
 class wxSearchCtrl;
 class wxSpinCtrl;
+class wxTextCtrl;
 class wxStaticText;
 
 class BorderWorkspaceWindow final : public wxFrame {
 public:
 	struct ItemCount {
-		int itemId = 0;
+		uint32_t itemId = 0;
 		size_t count = 0;
 	};
 	struct Draft {
 		wxString description;
 		int group = 0;
 		bool optional = false;
-		std::array<int, 12> items {};
+		std::array<uint32_t, 12> items {};
 	};
 
 	static void Open(wxWindow* parent);
@@ -49,7 +50,7 @@ private:
 		int id = 0;
 		int group = 0;
 		bool optional = false;
-		std::array<int, 12> items {};
+		std::array<uint32_t, 12> items {};
 	};
 	struct ItemLocation {
 		int recordIndex = -1;
@@ -90,11 +91,13 @@ private:
 	static int EdgeIndex(const wxString& edge);
 	static const char* EdgeName(int index);
 	static const char* EdgeLabel(int index);
-	static int ItemSpriteId(int itemId);
+	static uint32_t ItemSpriteId(uint32_t itemId);
+	bool ReadSelectedItemId(uint32_t& itemId) const;
+	void SetSelectedItemId(uint32_t itemId);
 
 	wxString rootMaterialsPath_;
 	std::vector<BorderRecord> records_;
-	std::map<int, std::vector<ItemLocation>> itemIndex_;
+	std::map<uint32_t, std::vector<ItemLocation>> itemIndex_;
 	std::vector<int> visibleRecords_;
 	BorderRecord originalRecord_;
 	int currentRecord_ = -1;
@@ -116,7 +119,7 @@ private:
 	std::array<DCButton*, 12> previewButtons_ {};
 	wxStaticText* selectedEdgeLabel_ = nullptr;
 	DCButton* selectedItemPreview_ = nullptr;
-	wxSpinCtrl* selectedItemCtrl_ = nullptr;
+	wxTextCtrl* selectedItemCtrl_ = nullptr;
 	wxButton* saveButton_ = nullptr;
 	wxButton* revertButton_ = nullptr;
 	wxButton* deleteButton_ = nullptr;

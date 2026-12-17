@@ -332,6 +332,18 @@ public:
 	GLRenderer* getRenderer() const noexcept {
 		return renderer.get();
 	}
+	double getFrameIntervalMs() const {
+		return frame_interval_ms;
+	}
+	double getSceneCpuMs() const {
+		return last_scene_ms;
+	}
+	size_t getGeometryCacheBytes() const {
+		return chunk_geometry_cache.getGeometryBytes();
+	}
+	size_t getRenderCacheBytes() const {
+		return chunk_render_cache.getMemoryBytes();
+	}
 
 	void Draw();
 	void DrawScene();

@@ -102,7 +102,7 @@ std::vector<QuickReplaceCandidate> CollectQuickReplaceCandidates(const std::vect
 		if (!item || item->getID() == 0 || item->isMetaItem()) {
 			return;
 		}
-		const uint16_t id = item->getID();
+		const uint32_t id = item->getID();
 		const QuickReplaceCategory category = ClassifyPlacedItem(tile, *item);
 		const QuickReplaceCandidateKey key { id, category };
 		auto [iterator, inserted] = candidatesByKey.try_emplace(key);

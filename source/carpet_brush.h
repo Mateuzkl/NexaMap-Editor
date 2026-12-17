@@ -53,7 +53,7 @@ public:
 		return true;
 	}
 
-	int getLookID() const override {
+	int64_t getLookID() const override {
 		return look_id;
 	}
 
@@ -65,11 +65,11 @@ public:
 	}
 
 protected:
-	uint16_t getRandomCarpet(BorderType alignment);
+	uint32_t getRandomCarpet(BorderType alignment);
 
 	struct CarpetType {
 		int32_t chance;
-		uint16_t id;
+		uint32_t id;
 	};
 
 	struct CarpetNode {
@@ -82,7 +82,7 @@ protected:
 
 	CarpetNode carpet_items[14];
 	std::string name;
-	uint16_t look_id;
+	uint32_t look_id;
 
 	static uint32_t carpet_types[256];
 };

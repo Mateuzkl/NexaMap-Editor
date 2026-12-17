@@ -238,9 +238,10 @@ Editor::Editor(CopyBuffer& copybuffer, const FileName& fn, EditorClientVersionPo
 	}
 	*/
 
-	const bool keepLoadedClientVersion = clientVersionPolicy == EditorClientVersionPolicy::KeepLoaded;
+	const bool workspaceResources = clientVersionPolicy == EditorClientVersionPolicy::KeepLoadedWorkspace;
+	const bool keepLoadedClientVersion = clientVersionPolicy == EditorClientVersionPolicy::KeepLoaded || workspaceResources;
 	MapStorageFormat storageFormat = g_gui.IsCanaryCrystalAssetsLoaded() ? MapStorageFormat::CanaryCrystal : MapStorageFormat::Tfs;
-	if (!keepLoadedClientVersion) {
+	const auto detectFormat = [&] {
 		const std::filesystem::path directory = PathEncoding::FromUtf8(nstr(fn.GetPath()));
 		const SpawnDetectionResult spawnDetection = SpawnFormatIO::Detect(
 			directory,
@@ -256,7 +257,20 @@ Editor::Editor(CopyBuffer& copybuffer, const FileName& fn, EditorClientVersionPo
 			spawnDetection.conflict,
 			!metadata.zoneFile.empty(),
 		};
-		const MapFormatDetection detection = MapFormatDetector::Detect(evidence);
+		return MapFormatDetector::Detect(evidence);
+	};
+	if (workspaceResources) {
+		// The workspace profile chose the resources. Only a definite contrary
+		// verdict blocks the map; unclear evidence keeps the workspace choice.
+		const MapFormatDetection detection = detectFormat();
+		if (detection.format != MapStorageFormat::Unknown && !detection.ambiguous && !detection.conflict && detection.format != storageFormat) {
+			throw std::runtime_error(
+				std::string("This map is stored as ") + MapFormatDetector::GetFormatName(detection.format) + " but the workspace loaded " + MapFormatDetector::GetFormatName(storageFormat) + " resources. Open it from a matching workspace so its item IDs are read with the right catalog."
+			);
+		}
+	}
+	if (!keepLoadedClientVersion) {
+		const MapFormatDetection detection = detectFormat();
 		storageFormat = detection.format;
 		if (storageFormat == MapStorageFormat::Unknown) {
 			storageFormat = ChooseMapStorageFormat(metadata, detection);

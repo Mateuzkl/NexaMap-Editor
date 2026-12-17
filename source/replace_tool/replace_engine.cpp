@@ -25,7 +25,7 @@
 #include <unordered_map>
 
 namespace {
-	using RuleLookup = std::unordered_map<uint16_t, const ReplacementRule*>;
+	using RuleLookup = std::unordered_map<uint32_t, const ReplacementRule*>;
 
 	enum class PlannedAction {
 		None,
@@ -35,7 +35,7 @@ namespace {
 
 	struct PlannedItem {
 		PlannedAction action = PlannedAction::None;
-		uint16_t targetServerId = 0;
+		uint32_t targetServerId = 0;
 		std::vector<PlannedItem> contents;
 		bool contentsPlanned = false;
 		bool doodadAnchor = false;
@@ -201,7 +201,7 @@ namespace {
 	}
 }
 
-bool ReplaceItemPreservingState(Item*& item, uint16_t targetServerId, ItemVector& promotedContents) {
+bool ReplaceItemPreservingState(Item*& item, uint32_t targetServerId, ItemVector& promotedContents) {
 	if (!item) {
 		return false;
 	}
@@ -211,7 +211,7 @@ bool ReplaceItemPreservingState(Item*& item, uint16_t targetServerId, ItemVector
 		preservedContents.swap(container->getVector());
 	}
 
-	const uint16_t originalId = item->getID();
+	const uint32_t originalId = item->getID();
 	auto restoreOriginal = [&]() {
 		item->setID(originalId);
 		if (auto* originalContainer = dynamic_cast<Container*>(item)) {

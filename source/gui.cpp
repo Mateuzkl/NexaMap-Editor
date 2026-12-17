@@ -840,6 +840,11 @@ bool GUI::LoadDataFiles(wxString& error, wxArrayString& warnings) {
 		return false;
 	}
 
+	// Fingerprint the files before reading them: the baseline must describe what
+	// was on disk when loading began, so a replacement during the load is still
+	// reported by PollWorkspaceAssetChanges() instead of becoming the baseline.
+	CaptureWorkspaceAssetFingerprints();
+
 	g_gui.CreateLoadBar("Loading asset files");
 	g_gui.SetLoadDone(0, "Loading metadata file...");
 
@@ -915,19 +920,41 @@ bool GUI::LoadDataFiles(wxString& error, wxArrayString& warnings) {
 		"npcs", true, warnings, creatureProgress
 	);
 
-	g_gui.SetLoadIndeterminate("Loading materials.xml ...");
-	wxArrayString materialWarnings;
-	if (!g_materials.loadMaterials(editorDataDirectory + "materials.xml", error, materialWarnings)) {
-		warnings.push_back("Couldn't load materials.xml: " + error);
-	}
-	AppendActionableMaterialWarnings(warnings, materialWarnings);
+	g_materials.loadSmartPaletteOverrides(warnings);
+	bool customCatalog = gfx.usesExtendedClassicLayout() || g_items.getMaxID() > UINT16_MAX;
+	if (!customCatalog) {
+		g_gui.SetLoadIndeterminate("Loading materials.xml ...");
+		wxArrayString materialWarnings;
+		if (!g_materials.loadMaterials(editorDataDirectory + "materials.xml", error, materialWarnings)) {
+			warnings.push_back("Couldn't load materials.xml: " + error);
+		}
+		AppendActionableMaterialWarnings(warnings, materialWarnings);
 
-	g_gui.SetLoadIndeterminate("Loading extensions...");
-	wxArrayString extensionWarnings;
-	if (!g_materials.loadExtensions(extension_path, error, extensionWarnings)) {
-		// warnings.push_back("Couldn't load extensions: " + error);
+		g_gui.SetLoadIndeterminate("Loading extensions...");
+		wxArrayString extensionWarnings;
+		g_materials.loadExtensions(extension_path, error, extensionWarnings);
+		AppendActionableMaterialWarnings(warnings, extensionWarnings);
+		if (g_materials.hasSmartPaletteOverrides()) {
+			g_materials.buildSmartPalettes();
+		}
+	} else {
+		g_gui.SetLoadIndeterminate("Classifying workspace assets...");
+		const auto customMaterialsPath = workspace.rootPath / "nexamap.materials.xml";
+		std::error_code materialPathError;
+		if (std::filesystem::is_regular_file(customMaterialsPath, materialPathError)) {
+			wxArrayString customWarnings;
+			wxString customError;
+			if (!g_materials.loadMaterials(FileName(WorkspacePath(customMaterialsPath)), customError, customWarnings)) {
+				// The generated groups still cover every asset, so the workspace
+				// opens, but the user must learn the custom file was not applied.
+				warnings.push_back(wxString::Format("nexamap.materials.xml was not applied: %s", customError.empty() ? wxString("the file could not be read") : customError));
+			}
+			AppendActionableMaterialWarnings(warnings, customWarnings);
+		}
+		const auto started = std::chrono::steady_clock::now();
+		g_materials.buildSmartPalettes();
+		wxLogMessage("Smart palettes: %zu items, %zu for review, %lld ms.", g_materials.getSmartPaletteCounts()[SmartPalette::Raw], g_materials.getSmartPaletteCounts()[SmartPalette::Uncategorized], static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count()));
 	}
-	AppendActionableMaterialWarnings(warnings, extensionWarnings);
 
 	g_gui.SetLoadIndeterminate("Initializing editor brushes...");
 	g_brushes.init();
@@ -947,6 +974,8 @@ bool GUI::LoadCanaryCrystalDataFiles(wxString& error, wxArrayString& warnings) {
 	}
 
 	gfx.client_version = getLoadedVersion();
+	// Baseline before reading, as in LoadDataFiles().
+	CaptureWorkspaceAssetFingerprints();
 	CreateLoadBar("Loading Canary/Crystal Assets");
 	SetLoadIndeterminate("Validating package and catalog...");
 	wxLogMessage("Canary/Crystal: validating client package and catalog.");
@@ -1016,6 +1045,10 @@ bool GUI::LoadCanaryCrystalDataFiles(wxString& error, wxArrayString& warnings) {
 		warnings.push_back("Couldn't load materials.xml: " + supplementalError);
 	}
 	AppendActionableMaterialWarnings(warnings, dedicatedMaterialWarnings);
+	g_materials.loadSmartPaletteOverrides(warnings);
+	if (g_materials.hasSmartPaletteOverrides()) {
+		g_materials.buildSmartPalettes();
+	}
 
 	// Legacy extensions are tied to versioned TFS ServerIDs and may redefine
 	// brushes from the dedicated ClientID material set. Do not mix them into an
@@ -1032,8 +1065,67 @@ bool GUI::LoadCanaryCrystalDataFiles(wxString& error, wxArrayString& warnings) {
 	return true;
 }
 
+void GUI::CaptureWorkspaceAssetFingerprints() {
+	auto session = GetActiveEditorResourceSession();
+	const auto& workspace = g_workspace.getServer();
+	session->assetFingerprints.clear();
+	session->pendingAssetFingerprints.clear();
+	session->reportedAssetFingerprints.clear();
+	const auto track = [&](const std::filesystem::path& path) {
+		if (!path.empty()) {
+			session->assetFingerprints.push_back(ResourceFingerprint::Read(path));
+		}
+	};
+	track(workspace.itemsOtbPath);
+	track(workspace.itemsXmlPath);
+	track(workspace.appearancesPath);
+	if (g_workspace.getClient().mode == WorkspaceClientMode::Classic) {
+		for (const auto& file : { gfx.getMetadataFileName(), gfx.getSpritesFileName(), gfx.getOtfiFileName() }) {
+			track(PathEncoding::FromUtf8(file.GetFullPath().ToStdString(wxConvUTF8)));
+		}
+	}
+}
+
+void GUI::PollWorkspaceAssetChanges() {
+	// Appearance-based sessions have no classic ClientVersion but still track
+	// their files, so the fingerprints decide whether there is anything to poll.
+	if (resourceSessionUiPending || !IsRenderingEnabled()) {
+		return;
+	}
+	auto session = GetActiveEditorResourceSession();
+	if (!session || session->assetFingerprints.empty()) {
+		return;
+	}
+	std::vector<ResourceFingerprint> current;
+	for (const auto& fingerprint : session->assetFingerprints) {
+		current.push_back(ResourceFingerprint::Read(fingerprint.path));
+	}
+	if (current == session->assetFingerprints) {
+		session->pendingAssetFingerprints.clear();
+		session->reportedAssetFingerprints.clear();
+		return;
+	}
+	// Wait for two equal observations before considering a replacement stable.
+	if (session->pendingAssetFingerprints != current) {
+		session->pendingAssetFingerprints = std::move(current);
+		return;
+	}
+	if (current != session->reportedAssetFingerprints) {
+		session->reportedAssetFingerprints = std::move(current);
+		SetStatusText("Workspace assets changed. Open the workspace in another tab to validate the new files.");
+		wxLogMessage("Workspace assets changed on disk. Open a new Workspace tab to validate the files before switching resources.");
+	}
+}
+
+bool GUI::HasPendingWorkspaceAssetChanges() const {
+	return !GetActiveEditorResourceSession()->reportedAssetFingerprints.empty();
+}
+
 void GUI::UnloadVersion() {
 	GetActiveEditorResourceSession()->favoritesContext.clear();
+	GetActiveEditorResourceSession()->assetFingerprints.clear();
+	GetActiveEditorResourceSession()->pendingAssetFingerprints.clear();
+	GetActiveEditorResourceSession()->reportedAssetFingerprints.clear();
 	UnnamedRenderingLock();
 	DestroyIngamePreview();
 	gfx.clear();
@@ -1307,6 +1399,18 @@ bool GUI::ConfigureSpawnSaveAs(const FileName& mapFilename) {
 }
 
 bool GUI::LoadMap(const FileName& fileName) {
+	if (g_workspace.isReady() && g_workspace.containsMap(fileName.GetFullPath()) && GetOpenMapCount() == 0) {
+		wxString error;
+		wxArrayString warnings;
+		if (!LoadWorkspace(error, warnings)) {
+			PopupDialog(root, "Workspace not ready", error, wxOK | wxICON_ERROR);
+			return false;
+		}
+		if (!warnings.empty()) {
+			wxLogMessage("Workspace loaded with %zu resource warning(s).", warnings.size());
+		}
+		return LoadMapInternal(fileName, EditorClientVersionPolicy::KeepLoadedWorkspace);
+	}
 	return LoadMapInternal(fileName, EditorClientVersionPolicy::DetectFromMap);
 }
 
@@ -1669,6 +1773,15 @@ void GUI::RefreshPalettes(Map* m, bool usedefault, bool selectBrush) {
 	if (selectBrush) {
 		SelectBrush();
 	}
+}
+
+void GUI::RefreshSmartPalettes() {
+	for (auto& palette : palettes) {
+		palette->RefreshSmartPalettes();
+	}
+	// Keep the open map bound (waypoints and zones stay enabled) without
+	// reselecting the brush.
+	RefreshPalettes(nullptr, true, false);
 }
 
 void GUI::RefreshOtherPalettes(PaletteWindow* p) {

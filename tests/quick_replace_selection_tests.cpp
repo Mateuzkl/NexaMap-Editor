@@ -7,6 +7,7 @@
 #include "editor.h"
 #include "items.h"
 #include "map.h"
+#include "raw_brush.h"
 #include "replace_tool/quick_replace_selection_model.h"
 #include "replace_tool/replace_engine.h"
 #include "reference_style.h"
@@ -98,7 +99,7 @@ namespace {
 
 		const auto candidates = CollectQuickReplaceCandidates({ first, second, third });
 		QuickReplaceCheck(candidates.size() == 9, "Quick Replace must omit meta items and keep ID/category collisions separate");
-		std::unordered_map<uint16_t, QuickReplaceCandidate> byId;
+		std::unordered_map<uint32_t, QuickReplaceCandidate> byId;
 		for (const auto& candidate : candidates) {
 			if (candidate.mapItemId != 100) {
 				byId.emplace(candidate.mapItemId, candidate);
@@ -454,9 +455,9 @@ namespace {
 		ReferenceStyleCaptureOptions options;
 		options.floor = 7;
 		const ReferenceStyleSnapshot frozen = ReferenceStyleAnalyzer::Capture(editor.selection, editor.map, options);
-		QuickReplaceCheck(frozen.selectedTileCount == 1 && frozen.renderCells.size() == 1 && frozen.renderCells.front().clientIds == std::vector<uint16_t> { 1100 }, "reference render must store source draw IDs by value");
+		QuickReplaceCheck(frozen.selectedTileCount == 1 && frozen.renderCells.size() == 1 && frozen.renderCells.front().clientIds == std::vector<uint32_t> { 1100 }, "reference render must store source draw IDs by value");
 		first->ground->setID(102);
-		QuickReplaceCheck(frozen.renderCells.front().clientIds == std::vector<uint16_t> { 1100 }, "editing source must not change frozen reference render data");
+		QuickReplaceCheck(frozen.renderCells.front().clientIds == std::vector<uint32_t> { 1100 }, "editing source must not change frozen reference render data");
 		editor.selection.addInternal(distant);
 		const ReferenceStyleSnapshot rejected = ReferenceStyleAnalyzer::Capture(editor.selection, editor.map, options);
 		QuickReplaceCheck(rejected.selectedTileCount == 0 && !rejected.captureError.empty(), "sparse wide selection must reject before allocating a bounding grid");
@@ -499,6 +500,49 @@ namespace {
 		QuickReplaceCheck(snapshot.gameplay.houses == 1 && snapshot.gameplay.zones == 1 && snapshot.gameplay.waypoints == 1, "captured gameplay metadata must not report fake zero counts");
 		std::cout << "PASS irregular reference perimeter and protected metadata counts\n";
 	}
+	void ReferenceBrushNamesKeepWideIds() {
+		Definitions definitions;
+		constexpr uint32_t wideId = 0x01000001;
+		auto addGround = [](uint32_t id, const char* name) -> ItemType& {
+			auto* type = new ItemType();
+			type->id = id;
+			type->clientID = id;
+			type->name = name;
+			type->group = ITEM_GROUP_GROUND;
+			g_items.items.set(id, type);
+			return *type;
+		};
+		ItemType& narrow = addGround(1, "Narrow ground");
+		addGround(wideId, "Wide ground");
+		auto narrowBrush = std::make_unique<RAWBrush>(1);
+		narrow.raw_brush = narrowBrush.get();
+
+		CopyBuffer copyBuffer;
+		Editor editor(copyBuffer, nullptr);
+		for (const auto& [x, id] : { std::pair { 800, uint32_t { 1 } }, std::pair { 801, wideId } }) {
+			const Position position(x, 800, 7);
+			auto* tile = editor.map.allocator(editor.map.createTileL(position));
+			tile->addItem(Item::Create(id));
+			editor.map.setTile(position, tile);
+			editor.selection.addInternal(tile);
+		}
+		ReferenceStyleCaptureOptions options;
+		options.floor = 7;
+		const ReferenceStyleSnapshot snapshot = ReferenceStyleAnalyzer::Capture(editor.selection, editor.map, options);
+		const ReferenceItemUsage* wide = nullptr;
+		const ReferenceItemUsage* low = nullptr;
+		for (const ReferenceItemUsage& usage : snapshot.items) {
+			if (usage.activeId == wideId) {
+				wide = &usage;
+			} else if (usage.activeId == 1) {
+				low = &usage;
+			}
+		}
+		QuickReplaceCheck(low && wide, "reference capture must list both the 16-bit and the wide item");
+		QuickReplaceCheck(!low->brush.empty() && wide->brush.empty(), "a wide item ID must not inherit the brush of an ID sharing its low 24 bits");
+		narrow.raw_brush = nullptr;
+		std::cout << "PASS reference brush lookup keeps full 32-bit item IDs\n";
+	}
 }
 
 void RunQuickReplaceSelectionTests() {
@@ -512,4 +556,5 @@ void RunQuickReplaceSelectionTests() {
 	ReferenceAutoFloorTieUsesLowestFloor();
 	ReferenceCaptureFrozenAndBounded();
 	ReferenceIrregularPerimeterAndMetadata();
+	ReferenceBrushNamesKeepWideIds();
 }

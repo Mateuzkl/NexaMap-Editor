@@ -5,12 +5,15 @@
 #include "mcp_tool_utils.h"
 
 #include "../complexitem.h"
+#include "../border_learning.h"
+#include "../ground_brush.h"
 #include "../creature.h"
 #include "../item.h"
 #include "../map.h"
 #include "../spawn.h"
 #include "../tile.h"
 
+#include <algorithm>
 #include <array>
 #include <map>
 #include <mutex>
@@ -60,6 +63,67 @@ namespace mcp {
 		static std::once_flag once;
 		std::call_once(once, [] {
 			ToolRegistry& registry = ToolRegistry::Instance();
+			registry.add({
+				"learn_workspace_borders",
+				"Preview the strongest observed ground transition and candidate border pieces without editing the map. 'limit' bounds the list of observed transitions.",
+				{
+					{ "type", "object" },
+					{ "properties", {
+										{ "region", { { "type", "object" } } },
+										{ "limit", { { "type", "integer" }, { "minimum", 1 }, { "maximum", 100 }, { "default", 10 } } },
+									} },
+					{ "required", Json::array({ "region" }) },
+					{ "additionalProperties", false },
+				},
+				false,
+				[](const Json& arguments) {
+					const Region region = ParseRegion(arguments.at("region"), 16384);
+					const size_t limit = static_cast<size_t>(std::clamp<int64_t>(arguments.value("limit", int64_t { 10 }), 1, 100));
+					return StructuredResult(OnGui([region, limit](const EditorContext& context) {
+						std::vector<const Tile*> tiles;
+						for (int y = region.from.y; y <= region.to.y; ++y) {
+							for (int x = region.from.x; x <= region.to.x; ++x) {
+								if (const Tile* tile = context.map.getTile(x, y, region.from.z)) {
+									tiles.push_back(tile);
+								}
+							}
+						}
+						const auto sample = BorderLearningScanner::captureTiles(std::move(tiles), context.map, region.from.z);
+						const auto transitions = BorderLearningAnalyzer::detectTransitions(sample);
+						Json result = { { "sampledTiles", sample.selectedTileCount }, { "transitionCount", transitions.size() } };
+						result["transitions"] = Json::array();
+						for (size_t i = 0; i < std::min(limit, transitions.size()); ++i) {
+							const auto& observed = transitions[i];
+							result["transitions"].push_back({ { "groundA", sample.groundFamilies[observed.familyA].representativeItemId },
+															  { "groundB", sample.groundFamilies[observed.familyB].representativeItemId },
+															  { "contacts", observed.contacts } });
+						}
+						result["transitionsTruncated"] = transitions.size() > limit;
+						if (transitions.empty()) {
+							return result;
+						}
+						const auto& transition = transitions.front();
+						const auto preview = BorderLearningAnalyzer::inferBorder(sample, transition, GroundBrush::classifyBorderMask);
+						result["groundA"] = sample.groundFamilies[transition.familyA].representativeItemId;
+						result["groundB"] = sample.groundFamilies[transition.familyB].representativeItemId;
+						result["contacts"] = transition.contacts;
+						result["confidence"] = preview.overallConfidence;
+						result["slots"] = Json::array();
+						for (const auto& slot : preview.slots) {
+							if (slot.itemId == 0 && slot.alternatives.empty()) {
+								continue;
+							}
+							Json candidates = Json::array();
+							for (size_t i = 0; i < std::min<size_t>(slot.alternatives.size(), 5); ++i) {
+								const auto& candidate = slot.alternatives[i];
+								candidates.push_back({ { "itemId", candidate.itemId }, { "confidence", candidate.confidence }, { "observations", candidate.observations } });
+							}
+							result["slots"].push_back({ { "edge", static_cast<int>(slot.edge) }, { "itemId", slot.itemId }, { "confidence", slot.confidence }, { "review", slot.ambiguous || !slot.itemId }, { "candidates", candidates } });
+						}
+						return result;
+					}));
+				},
+			});
 			registry.add({
 				"path_check",
 				"Check actual walkable connectivity inside a bounded region using loaded item blocking flags.",

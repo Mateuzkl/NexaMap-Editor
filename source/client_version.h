@@ -208,6 +208,16 @@ public:
 	static ClientVersionList getAllForOTBMVersion(MapVersionID map_version);
 	static ClientVersionList getAllVersionsSupportedForClientVersion(ClientVersion* v);
 	static ClientVersion* getLatestVersion();
+	struct PathMatch {
+		ClientVersion* version = nullptr;
+		FileName clientPath;
+		FileName metadataPath;
+		FileName spritesPath;
+	};
+	// Matches a client folder to a profile without changing any profile, so
+	// several candidates can be compared before one is chosen.
+	static bool inspectPath(const FileName& path, PathMatch& match, wxString& error);
+	// inspectPath() followed by storing the folder's paths in the matched profile.
 	static ClientVersion* detectFromPath(const FileName& path, wxString& error);
 
 	bool operator==(const ClientVersion& o) const {

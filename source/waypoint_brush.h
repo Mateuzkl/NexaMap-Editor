@@ -51,7 +51,7 @@ public:
 
 	const std::string& getWaypoint() const;
 	void setWaypoint(const Waypoint* wp);
-	int getLookID() const override {
+	int64_t getLookID() const override {
 		return 0;
 	} // We don't have a graphic
 	std::string getName() const override {

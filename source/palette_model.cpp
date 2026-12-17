@@ -96,6 +96,10 @@ namespace PaletteModel {
 		return MatchesSearch(name, ids, queryLower);
 	}
 
+	bool IndexedBrushMatchesQuery(const PaletteSearchResult& entry, const std::string& queryLower) {
+		return entry.brush && (entry.normalizedName.find(queryLower) != std::string::npos || MatchesSearch({}, GetSearchableIDs(entry.brush), queryLower));
+	}
+
 	void SortBrushes(std::vector<Brush*>& brushes, TilesetSortKey key, TilesetSortDirection dir) {
 		SortItems(
 			brushes,
@@ -139,6 +143,7 @@ namespace PaletteModel {
 							.brush = b,
 							.category = defaultCategory,
 							.tilesetName = ts->name,
+							.normalizedName = NormalizeQuery(b->getName()),
 						});
 					}
 				}
@@ -163,6 +168,7 @@ namespace PaletteModel {
 							.brush = b,
 							.category = cat,
 							.tilesetName = ts->name,
+							.normalizedName = NormalizeQuery(b->getName()),
 						});
 					}
 				}

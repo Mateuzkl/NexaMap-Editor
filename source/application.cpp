@@ -28,6 +28,7 @@
 #include "theme.h"
 #include "client_assets.h"
 #include "workspace_session.h"
+#include "workspace_benchmark.h"
 #include "mcp/mcp_window.h"
 
 #include "materials.h"
@@ -594,6 +595,25 @@ void Application::OnEventLoopEnter(wxEventLoopBase* loop) {
 	}
 	m_startup = false;
 
+	if ((argc == 4 || argc == 5) && argv[1] == "--benchmark-workspace") {
+		const wxString mapFile(argv[2]);
+		unsigned long cycles = 0;
+		if (!wxString(argv[3]).ToULong(&cycles) || cycles < 1 || cycles > 1000) {
+			std::cerr << "[audit] cycles must be between 1 and 1000" << std::endl;
+			m_audit_exit_code = 2;
+			ExitMainLoop();
+			return;
+		}
+		const wxString saveDirectory = argc == 5 ? wxString(argv[4]) : wxString {};
+		CallAfter([this, mapFile, cycles, saveDirectory] {
+			const int status = BenchmarkWorkspace(FileName(mapFile), static_cast<unsigned>(cycles), saveDirectory);
+			std::cout << "[audit] completed=" << (status == 0) << std::endl;
+			m_audit_exit_code = status == 0 ? 0 : 1;
+			g_gui.root->Close();
+		});
+		return;
+	}
+
 	// Don't try to create a map if we didn't load the client map.
 	if (ClientVersion::getLatestVersion() == nullptr) {
 		return;
@@ -685,7 +705,10 @@ bool Application::RequestApplicationRestart() {
 
 int Application::OnRun() {
 	std::cerr << "[info] Application event loop started" << std::endl;
-	const int exitCode = wxApp::OnRun();
+	int exitCode = wxApp::OnRun();
+	if (exitCode == 0 && m_audit_exit_code != 0) {
+		exitCode = m_audit_exit_code;
+	}
 	std::cerr << "[info] Application event loop stopped with code " << exitCode << std::endl;
 	return exitCode;
 }
@@ -811,9 +834,15 @@ MainFrame::MainFrame(const wxString& title, const wxPoint& pos, const wxSize& si
 	g_gui.aui_manager->Update();
 
 	UpdateMenubar();
+	workspaceAssetTimer.SetOwner(this);
+	Bind(
+		wxEVT_TIMER, [](wxTimerEvent&) { g_gui.PollWorkspaceAssetChanges(); }, workspaceAssetTimer.GetId()
+	);
+	workspaceAssetTimer.Start(1500);
 }
 
 MainFrame::~MainFrame() {
+	workspaceAssetTimer.Stop();
 	delete tool_bar;
 }
 

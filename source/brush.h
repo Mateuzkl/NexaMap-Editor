@@ -119,7 +119,7 @@ public:
 		ASSERT(_MSG("setName attempted on nameless brush!"));
 	}
 
-	virtual int getLookID() const = 0;
+	virtual int64_t getLookID() const = 0;
 
 	virtual bool needBorders() const {
 		return false;
@@ -300,7 +300,7 @@ public:
 	virtual int32_t getZ() const {
 		return 0;
 	}
-	int32_t getLookID() const override {
+	int64_t getLookID() const override {
 		return look_id;
 	}
 
@@ -316,7 +316,7 @@ public:
 protected:
 	std::vector<uint32_t> friends;
 	std::string name;
-	uint16_t look_id;
+	uint32_t look_id;
 	bool hate_friends;
 };
 
@@ -342,7 +342,7 @@ public:
 	bool canDrag() const override {
 		return true;
 	}
-	int getLookID() const override;
+	int64_t getLookID() const override;
 	std::string getName() const override;
 
 protected:
@@ -370,7 +370,7 @@ public:
 	void draw(BaseMap* map, Tile* tile, void* parameter) override;
 	void undraw(BaseMap* map, Tile* tile) override;
 
-	int getLookID() const override;
+	int64_t getLookID() const override;
 	std::string getName() const override;
 	bool oneSizeFitsAll() const override {
 		return true;
@@ -402,7 +402,7 @@ public:
 	bool canDrag() const override {
 		return true;
 	}
-	int getLookID() const override;
+	int64_t getLookID() const override;
 	std::string getName() const override;
 };
 
@@ -431,7 +431,7 @@ public:
 	bool canDrag() const override {
 		return true;
 	}
-	int getLookID() const override;
+	int64_t getLookID() const override;
 	std::string getName() const override;
 };
 
@@ -440,7 +440,7 @@ public:
 
 class AutoBorder {
 public:
-	AutoBorder(int _id) :
+	AutoBorder(uint32_t _id) :
 		id(_id), group(0), ground(false) {
 		for (int i = 0; i < 13; i++) {
 			tiles[i] = 0;
@@ -449,7 +449,7 @@ public:
 	~AutoBorder() { }
 
 	static int edgeNameToID(const std::string& edgename);
-	bool load(pugi::xml_node node, wxArrayString& warnings, GroundBrush* owner = nullptr, uint16_t ground_equivalent = 0);
+	bool load(pugi::xml_node node, wxArrayString& warnings, GroundBrush* owner = nullptr, uint32_t ground_equivalent = 0);
 
 	uint32_t tiles[13];
 	uint32_t id;

@@ -10,10 +10,15 @@
 #include "palette_window.h"
 #include "palette_brushlist.h"
 #include "raw_brush.h"
+#include "smart_override_lock.h"
 #include "theme.h"
 #include <wx/file.h>
 #include <wx/weakref.h>
 #include <iostream>
+#include <fstream>
+#ifdef __WINDOWS__
+	#include <wx/msw/wrapwin.h>
+#endif
 
 class CollectionsPaletteTests {
 	static void check(bool value, const char* message) {
@@ -142,6 +147,135 @@ class CollectionsPaletteTests {
 		std::cout << "PASS loader: missing/invalid=0; valid=1 collection/2 brushes; no implicit carpet migration or ID remap\n";
 		std::cout << "PASS hidden palette: combo, selection, add/remove/rebuild, duplicate prevention and shortcut guard\n";
 	}
+	static void sparseRangesAndSmartPalettes() {
+		Sessions sessions;
+		defineItems("Classic", false);
+		for (uint32_t id : { uint32_t { 65535 }, uint32_t { 65536 }, UINT32_MAX }) {
+			auto* item = new ItemType();
+			item->id = id;
+			item->clientID = id;
+			item->name = "Custom " + std::to_string(id);
+			g_items.items.set(id, item);
+		}
+		XmlFixture fixture;
+		const auto warnings = fixture.load("<materials><tileset name='Wide'><collections><item fromid='65535' toid='4294967295'/></collections></tileset></materials>");
+		const auto* wide = category("Wide");
+		check(!warnings.empty() && wide->size() == 3, "Sparse range should report holes once and include both endpoints");
+		check(wide->brushlist.back()->getLookID() == UINT32_MAX, "Wide ID was dropped or truncated");
+		g_materials.buildSmartPalettes();
+		auto* raw = g_items[65536].raw_brush;
+		const auto first = g_materials.getSmartPaletteCounts();
+		check(first[SmartPalette::Raw] == 5 && first[SmartPalette::Uncategorized] == 5, "Missing appearances should be available by ID and flagged for review");
+		g_materials.buildSmartPalettes();
+		check(g_materials.getSmartPaletteCounts() == first && g_items[65536].raw_brush == raw, "Regeneration should reuse stable brushes and avoid duplicates");
+		check(category("Wide")->size() == 3, "Generated palettes changed a user collection");
+		std::cout << "PASS sparse palette ranges, 32-bit look IDs and repeatable palette generation\n";
+	}
+
+	static size_t othersSize() {
+		const auto found = g_materials.tilesets.find("Others");
+		if (found == g_materials.tilesets.end() || !found->second) {
+			return 0;
+		}
+		const TilesetCategory* raw = found->second->getCategory(TILESET_RAW);
+		return raw ? raw->size() : 0;
+	}
+
+	// PR #63 regressions: Smart palette generation emptied "Others", a rejected
+	// door left its item marked as a wall, fresh sessions shared revision 0 and
+	// deleted sprites stayed in the thumbnail LRU.
+	static void smartPaletteAndLoaderRegressions() {
+		Sessions sessions;
+		defineItems("Classic", false);
+		g_materials.createOtherTileset();
+		const size_t othersBefore = othersSize();
+		check(othersBefore >= 2, "Unassigned items must appear in Others");
+		g_materials.buildSmartPalettes();
+		g_materials.invalidateOtherTileset();
+		g_materials.createOtherTileset();
+		check(othersSize() == othersBefore, "Generating Smart palettes removed items from Others");
+
+		XmlFixture fixture;
+		fixture.load("<materials><brush name='rejected door wall' type='wall'><wall type='horizontal'><door id='101' type='bogus' open='true'/></wall></brush></materials>");
+		const ItemType& door = g_items[101];
+		check(!door.isWall && !door.isBrushDoor && door.brush == nullptr, "Unknown door type left the item bound to the wall brush");
+
+		Materials first;
+		Materials second;
+		check(first.getPaletteRevision() != 0 && first.getPaletteRevision() != second.getPaletteRevision(), "Fresh resource sessions must not share a palette revision");
+
+		GraphicManager& graphics = g_gui.gfx;
+		const size_t entriesBefore = graphics.getThumbnailCacheEntries();
+		const size_t bytesBefore = graphics.getThumbnailCacheBytes();
+		auto* sprite = new GameSprite();
+		graphics.touchThumbnail(sprite, 4096);
+		check(graphics.getThumbnailCacheEntries() == entriesBefore + 1, "Thumbnail was not tracked");
+		delete sprite;
+		check(graphics.getThumbnailCacheEntries() == entriesBefore && graphics.getThumbnailCacheBytes() == bytesBefore, "Deleted sprite stayed in the thumbnail cache");
+
+		// RAW pages added after a classification keep the configured style.
+		wxFrame frame(nullptr, wxID_ANY, "Hidden RAW style validation");
+		BrushPalettePanel raw(&frame, g_materials.tilesets, TILESET_RAW);
+		raw.SetListType(wxString("large icons"));
+		g_materials.addToTileset("Late Smart group", 100, TILESET_RAW);
+		raw.SyncTilesetPages(g_materials.tilesets);
+		wxChoicebook* book = findBook(&raw);
+		BrushPanel* added = nullptr;
+		for (size_t page = 0; book && page < book->GetPageCount(); ++page) {
+			if (book->GetPageText(page) == "Late Smart group") {
+				added = dynamic_cast<BrushPanel*>(book->GetPage(page));
+			}
+		}
+		check(added && added->GetListType() == BRUSHLIST_LARGE_ICONS, "A RAW page added after classification ignored the configured style");
+		std::cout << "PASS Others kept after Smart palettes, rejected door restored, unique palette revisions, thumbnail eviction on delete, RAW style on added pages\n";
+	}
+
+	// The override lock used to spin forever on an undeletable stale lock, could
+	// steal a fresh lock by a stale mtime and failed on non-ANSI paths.
+	static void overrideLockIsBounded() {
+		using namespace std::chrono;
+		// Non-ANSI directory name: the lock path must stay in the native type.
+		const std::filesystem::path directory = std::filesystem::temp_directory_path() / std::filesystem::path(L"nexamap-\u7528\u6237-" + std::to_wstring(wxGetProcessId()));
+		std::error_code ignored;
+		std::filesystem::create_directories(directory, ignored);
+		const std::filesystem::path target = directory / "smart-palettes.json";
+		std::filesystem::path lockPath = target;
+		lockPath += ".lock";
+		const auto timed = [&](milliseconds timeout, bool& locked) {
+			const auto started = steady_clock::now();
+			SmartOverrideFileLock lock(target, timeout);
+			locked = lock.isLocked();
+			return steady_clock::now() - started;
+		};
+		{
+			SmartOverrideFileLock first(target);
+			check(first.isLocked(), "Free override lock was not acquired under a non-ANSI path");
+			bool second = true;
+			check(timed(milliseconds(300), second) < seconds(3) && !second, "A held override lock must time out for a second writer");
+		}
+		bool reacquired = false;
+		check(timed(milliseconds(300), reacquired) < seconds(3) && reacquired, "Released override lock was not available again");
+#ifdef _WIN32
+		check(!std::filesystem::exists(lockPath), "Released override lock left its file behind");
+		// A lock file left by an older build or a crash is not held by anyone and
+		// is taken without deleting anything by age.
+		std::ofstream(lockPath) << "left over";
+		bool leftover = false;
+		check(timed(milliseconds(300), leftover) < seconds(3) && leftover, "An unheld leftover lock file must not block writers");
+		// Another process holding the name (here: a handle without delete sharing,
+		// which used to make the stale-lock branch spin) is waited for, bounded.
+		std::ofstream(lockPath) << "held";
+		HANDLE holder = CreateFileW(lockPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		check(holder != INVALID_HANDLE_VALUE, "Cannot hold the lock file open");
+		bool blocked = true;
+		const auto waited = timed(milliseconds(300), blocked);
+		CloseHandle(holder);
+		check(!blocked && waited < seconds(3), "A lock held by another process must time out instead of spinning or being stolen");
+#endif
+		std::filesystem::remove_all(directory, ignored);
+		std::cout << "PASS override lock: non-ANSI path, exclusive while held, released on close, leftover file ignored, bounded wait\n";
+	}
+
 	static void sessionSwitching() {
 		Sessions sessions;
 		auto classic = GetActiveEditorResourceSession();
@@ -213,6 +347,9 @@ public:
 		g_gui.tabbook = &tabs;
 		try {
 			loaderAndRefresh();
+			sparseRangesAndSmartPalettes();
+			smartPaletteAndLoaderRegressions();
+			overrideLockIsBounded();
 			sessionSwitching();
 		} catch (...) {
 			g_gui.tabbook = previousTabs;

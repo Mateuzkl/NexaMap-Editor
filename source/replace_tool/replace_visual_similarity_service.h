@@ -52,7 +52,7 @@ private:
 	VisualSimilarityIndex index;
 	wxTimer timer;
 	std::deque<PendingItem> pendingItems;
-	std::unordered_map<uint16_t, ReplaceLibraryItem> itemLookup;
+	std::unordered_map<uint32_t, ReplaceLibraryItem> itemLookup;
 	uint64_t generation = 0;
 };
 

@@ -33,6 +33,10 @@ class MultiplayerSession;
 enum class EditorClientVersionPolicy {
 	DetectFromMap,
 	KeepLoaded,
+	// Keep the resources the workspace selected, but reject a map whose own
+	// format evidence contradicts them instead of reading its IDs with the
+	// wrong catalog.
+	KeepLoadedWorkspace,
 };
 
 class Editor {

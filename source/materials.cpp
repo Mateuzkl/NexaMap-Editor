@@ -16,9 +16,13 @@
 //////////////////////////////////////////////////////////////////////
 
 #include "main.h"
+#include <atomic>
 #include <chrono>
 
 #include <wx/dir.h>
+#include <wx/file.h>
+#include <nlohmann/json.hpp>
+#include <fstream>
 
 #include "items.h"
 #include "creatures.h"
@@ -30,10 +34,49 @@
 #include "raw_brush.h"
 #include "client_assets.h"
 #include "item_id_mapping.h"
+#include "workspace_session.h"
+#include "path_encoding.h"
+#include "smart_override_lock.h"
 
 #include <limits>
 
 namespace {
+	using SmartOverrideMap = std::unordered_map<uint32_t, std::pair<uint32_t, SmartPalette::Category>>;
+
+	// Reads the shared override file. A missing file is an empty set.
+	bool ReadSmartOverrides(const std::filesystem::path& path, SmartOverrideMap& overrides, std::string& error) {
+		overrides.clear();
+		std::error_code exists;
+		if (!std::filesystem::exists(path, exists)) {
+			if (exists) {
+				error = exists.message();
+				return false;
+			}
+			return true;
+		}
+		std::ifstream input(path, std::ios::binary);
+		try {
+			const auto entries = nlohmann::json::parse(input);
+			if (!entries.is_array()) {
+				throw std::runtime_error("expected a list of overrides");
+			}
+			for (const auto& entry : entries) {
+				const auto category = entry.at("category").get<size_t>();
+				const auto id = entry.at("itemId").get<uint64_t>();
+				const auto clientId = entry.at("clientId").get<uint64_t>();
+				if (id == 0 || id > UINT32_MAX || clientId > UINT32_MAX || category >= SmartPalette::Count) {
+					throw std::runtime_error("invalid item, client appearance or category");
+				}
+				overrides[static_cast<uint32_t>(id)] = { static_cast<uint32_t>(clientId), static_cast<SmartPalette::Category>(category) };
+			}
+		} catch (const std::exception& e) {
+			overrides.clear();
+			error = e.what();
+			return false;
+		}
+		return true;
+	}
+
 	struct MaterialIdTranslationStats {
 		uint64_t translated = 0;
 		uint64_t missing = 0;
@@ -95,12 +138,34 @@ namespace {
 			child = next;
 		}
 	}
+
+	bool MaterialWord(std::string_view name, std::string_view word) {
+		for (size_t at = name.find(word); at != std::string_view::npos; at = name.find(word, at + word.size())) {
+			const auto letter = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; };
+			if ((!at || !letter(name[at - 1])) && (at + word.size() == name.size() || !letter(name[at + word.size()]))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	std::string SmartWorkspaceKey() {
+		const auto server = PathEncoding::ToUtf8(g_workspace.getServer().rootPath.lexically_normal());
+		const auto client = g_workspace.getClient().rootPath.ToStdString(wxConvUTF8);
+		uint64_t id = 14695981039346656037ULL;
+		for (const unsigned char byte : server + '\n' + client) {
+			id = (id ^ byte) * 1099511628211ULL;
+		}
+		return std::to_string(id);
+	}
 }
 
 Materials g_materials;
 
 Materials::Materials() {
-	////
+	// Every Materials instance starts with a process-unique revision so caches
+	// keyed on it (global palette search) never match another session.
+	bumpPaletteRevision();
 }
 
 Materials::~Materials() {
@@ -118,6 +183,17 @@ void Materials::clear() {
 
 	tilesets.clear();
 	extensions.clear();
+	invalidateOtherTileset();
+	smartPaletteNames.clear();
+	smartPaletteCounts.fill(0);
+	smartOverrides.clear();
+	smartOverridesPath.clear();
+	bumpPaletteRevision();
+}
+
+void Materials::bumpPaletteRevision() {
+	static std::atomic<uint64_t> nextRevision { 0 };
+	paletteRevision = ++nextRevision;
 }
 
 void Materials::swap(Materials& other) noexcept {
@@ -125,7 +201,185 @@ void Materials::swap(Materials& other) noexcept {
 	extensions.swap(other.extensions);
 	std::swap(modified, other.modified);
 	std::swap(other_tileset_creature_count, other.other_tileset_creature_count);
-	std::swap(other_tileset_item_maxid, other.other_tileset_item_maxid);
+	std::swap(other_tileset_item_revision, other.other_tileset_item_revision);
+	std::swap(other_tileset_creature_revision, other.other_tileset_creature_revision);
+	std::swap(other_tileset_valid, other.other_tileset_valid);
+	std::swap(paletteRevision, other.paletteRevision);
+	smartPaletteNames.swap(other.smartPaletteNames);
+	smartPaletteCounts.swap(other.smartPaletteCounts);
+	smartOverrides.swap(other.smartOverrides);
+	smartOverridesPath.swap(other.smartOverridesPath);
+}
+
+SmartPalette::Classification Materials::classifyAsset(const ItemType& item) const {
+	using namespace SmartPalette;
+	if (auto it = smartOverrides.find(item.id); it != smartOverrides.end() && it->second.first == item.clientID) {
+		return { it->second.second, "workspace override" };
+	}
+	if (!item.clientID || !item.sprite || !item.sprite->hasUsableImage(g_gui.gfx)) {
+		return { Uncategorized, "missing client appearance or sprite reference" };
+	}
+
+	const std::string name = as_lower_str(item.name);
+	const auto named = [&name](std::string_view word) { return MaterialWord(name, word); };
+	if (item.isTeleport()) {
+		return { Teleports, "item type" };
+	}
+	if (item.isContainer() || item.isDepot()) {
+		return { Containers, "item type" };
+	}
+	if (item.isDoor() || item.isBrushDoor) {
+		return named("window") ? Classification { Windows, "opening metadata and name" } : Classification { Doors, "door metadata" };
+	}
+	if (item.isFloorChange() && (named("stairs") || named("stair") || named("staircase") || named("ladder") || named("ramp"))) {
+		return { Stairs, "floor-change metadata and name" };
+	}
+	if (item.isGroundTile() && item.isWall) {
+		return { Uncategorized, "conflicting ground and wall metadata" };
+	}
+	if (item.isBorder) {
+		return { Borders, "border metadata" };
+	}
+	if (item.isGroundTile()) {
+		if (named("water") || named("river")) {
+			return { Water, "ground metadata and name" };
+		}
+		if (named("mountain") || named("cliff")) {
+			return { Mountains, "ground metadata and name" };
+		}
+		if (named("grass") || named("sand") || named("dirt") || named("snow") || named("mud")) {
+			return { Nature, "ground metadata and name" };
+		}
+		if (named("ornamented") || named("mosaic") || named("marble") || named("tiled")) {
+			return { Ornamented, "ground metadata and name" };
+		}
+		return { Grounds, "ground metadata" };
+	}
+	if (item.isWall || (!item.moveable && (item.hookEast || item.hookSouth) && named("wall"))) {
+		return { Walls, "wall or hook metadata" };
+	}
+	if (item.isTable || (!item.moveable && named("table"))) {
+		return { Tables, "table metadata or stationary named item" };
+	}
+	if (item.isCarpet || (!item.moveable && (named("carpet") || named("rug")))) {
+		return { Carpets, "carpet metadata or stationary named item" };
+	}
+	if (item.isBed() || (!item.moveable && (named("chair") || named("bench") || named("shelf")))) {
+		return { Furniture, "furniture metadata or stationary named item" };
+	}
+	if (item.weapon_type || item.armor > 0) {
+		return { Equipment, "weapon or armor metadata" };
+	}
+	if (!item.moveable && named("window")) {
+		return { Windows, "stationary named item" };
+	}
+	if (!item.moveable && named("roof")) {
+		return { Roofs, "stationary named item" };
+	}
+	if (!item.moveable && (named("mountain") || named("cliff"))) {
+		return { Mountains, "stationary named item" };
+	}
+	if (!item.moveable && (named("tree") || named("bush") || named("flower") || named("plant"))) {
+		return { Vegetation, "stationary named item" };
+	}
+	if (item.doodad_brush) {
+		return { Doodads, "existing doodad material" };
+	}
+	return {};
+}
+
+void Materials::loadSmartPaletteOverrides(wxArrayString& warnings) {
+	smartOverrides.clear();
+	const auto local = PathEncoding::FromUtf8(GUI::GetLocalDataDirectory().ToStdString(wxConvUTF8));
+	smartOverridesPath = local / ("smart-palettes-" + SmartWorkspaceKey() + ".json");
+	std::string error;
+	if (!ReadSmartOverrides(smartOverridesPath, smartOverrides, error)) {
+		// Keep the path cleared so a later save cannot replace a file this
+		// session could not read.
+		smartOverridesPath.clear();
+		warnings.push_back("Could not read workspace palette overrides: " + wxString::FromUTF8(error));
+	}
+}
+
+bool Materials::setSmartPaletteOverride(uint32_t itemId, SmartPalette::Category category, wxString& error) {
+	const ItemType& item = g_items[itemId];
+	if (!item.id || item.isMetaItem() || category >= SmartPalette::Count || smartOverridesPath.empty()) {
+		error = "The item, category or workspace override file is unavailable.";
+		return false;
+	}
+	// Another tab or process may have saved since this session read the file.
+	// Merge with what is on disk under the lock so neither change is lost.
+	const SmartOverrideFileLock lock(smartOverridesPath);
+	if (!lock.isLocked()) {
+		error = "The workspace palette override file is busy in another editor.";
+		return false;
+	}
+	SmartOverrideMap updated;
+	std::string readError;
+	if (!ReadSmartOverrides(smartOverridesPath, updated, readError)) {
+		error = "Could not read the saved workspace palette overrides: " + wxString::FromUTF8(readError);
+		return false;
+	}
+	updated[itemId] = { item.clientID, category };
+	nlohmann::json entries = nlohmann::json::array();
+	for (const auto& [id, entry] : updated) {
+		entries.push_back({ { "itemId", id }, { "clientId", entry.first }, { "category", entry.second } });
+	}
+	wxTempFile output(wxstr(PathEncoding::ToUtf8(smartOverridesPath)));
+	const std::string data = entries.dump(2) + "\n";
+	if (!output.IsOpened() || !output.Write(data.data(), data.size()) || !output.Commit()) {
+		error = "Could not save the workspace palette override.";
+		return false;
+	}
+	smartOverrides.swap(updated);
+	buildSmartPalettes();
+	return true;
+}
+
+void Materials::buildSmartPalettes() {
+	using namespace SmartPalette;
+	if (smartPaletteNames.empty()) {
+		for (const auto label : names) {
+			std::string name = "Smart - " + std::string(label);
+			while (tilesets.count(name)) {
+				name += " (assets)";
+			}
+			smartPaletteNames.push_back(std::move(name));
+		}
+	}
+	std::array<TilesetCategory*, Count> categories {};
+	smartPaletteCounts.fill(0);
+	for (size_t i = 0; i < Count; ++i) {
+		const auto& name = smartPaletteNames[i];
+		Tileset*& tileset = tilesets[name];
+		if (!tileset) {
+			tileset = newd Tileset(g_brushes, name);
+		}
+		categories[i] = tileset->getCategory(TILESET_RAW);
+		categories[i]->brushlist.clear();
+	}
+	g_items.forEachItemType([&](ItemType& item) {
+		if (!item.id || item.isMetaItem()) {
+			return;
+		}
+		const auto classification = classifyAsset(item);
+		if (!item.raw_brush) {
+			item.raw_brush = newd RAWBrush(item.id);
+			g_brushes.addBrush(item.raw_brush);
+		}
+		item.raw_brush->flagAsVisible();
+		item.has_raw = true;
+		// Same contract as addToTileset(): an item placed in a palette keeps its
+		// place in "Others", so generating groups never empties that tileset.
+		item.in_other_tileset = true;
+		categories[Raw]->brushlist.push_back(item.raw_brush);
+		++smartPaletteCounts[Raw];
+		if (classification.category != Raw) {
+			categories[classification.category]->brushlist.push_back(item.raw_brush);
+			++smartPaletteCounts[classification.category];
+		}
+	});
+	invalidateOtherTileset();
 }
 
 const MaterialsExtensionList& Materials::getExtensions() {
@@ -133,6 +387,7 @@ const MaterialsExtensionList& Materials::getExtensions() {
 }
 
 bool Materials::loadMaterials(const FileName& identifier, wxString& error, wxArrayString& warnings, bool serverIdsToClientIds) {
+	invalidateOtherTileset();
 	std::set<wxString> visited;
 	return loadMaterialsInternal(identifier, error, warnings, serverIdsToClientIds, visited);
 }
@@ -141,11 +396,30 @@ bool Materials::loadMaterialsInternal(const FileName& identifier, wxString& erro
 	FileName normalizedIdentifier(identifier);
 	normalizedIdentifier.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
 	const wxString normalizedPath = normalizedIdentifier.GetFullPath();
-	if (visited.count(normalizedPath) != 0) {
+	// Key on the resolved file: a symlink or junction alias of an included file
+	// is the same file and must not restart the include chain.
+	std::error_code canonicalError;
+	const auto canonicalPath = std::filesystem::canonical(PathEncoding::FromUtf8(normalizedPath.ToStdString(wxConvUTF8)), canonicalError);
+	const wxString visitKey = canonicalError ? normalizedPath : wxString::FromUTF8(PathEncoding::ToUtf8(canonicalPath));
+	if (visited.count(visitKey) != 0) {
 		warnings.push_back("Skipped repeated or cyclic materials include: " + normalizedPath);
 		return true;
 	}
-	visited.insert(normalizedPath);
+	constexpr size_t MaximumIncludeDepth = 64;
+	static thread_local size_t includeDepth = 0;
+	if (includeDepth >= MaximumIncludeDepth) {
+		error = wxString::Format("Materials includes are nested deeper than %zu files.", MaximumIncludeDepth);
+		return false;
+	}
+	struct DepthGuard {
+		size_t& depth;
+		explicit DepthGuard(size_t& value) :
+			depth(++value) { }
+		~DepthGuard() {
+			--depth;
+		}
+	} depthGuard(includeDepth);
+	visited.insert(visitKey);
 
 	if (ClientAssets::isLoaded()) {
 		wxLogMessage("Canary/Crystal materials: loading " + normalizedPath);
@@ -175,6 +449,7 @@ bool Materials::loadMaterialsInternal(const FileName& identifier, wxString& erro
 }
 
 bool Materials::loadExtensions(const FileName& directoryName, wxString& error, wxArrayString& warnings) {
+	invalidateOtherTileset();
 	directoryName.Mkdir(0755, wxPATH_MKDIR_FULL); // Create if it doesn't exist
 
 	wxDir ext_dir(directoryName.GetPath());
@@ -338,7 +613,8 @@ void Materials::createOtherTileset(const std::function<void(size_t, size_t)>& pr
 	// last build. This runs on every palette refresh (CreaturePalettePanel::OnUpdate),
 	// so rebuilding unconditionally re-scans every item id and every creature each time.
 	const size_t cur_creature_count = g_creatures.size();
-	const uint32_t cur_item_maxid = g_items.getMaxID();
+	const uint64_t itemRevision = g_items.getRevision();
+	const uint64_t creatureRevision = g_creatures.getRevision();
 	const size_t cur_item_count = g_items.getLoadedItemCount();
 	const size_t total = cur_item_count + cur_creature_count;
 	auto lastPump = std::chrono::steady_clock::now();
@@ -350,9 +626,10 @@ void Materials::createOtherTileset(const std::function<void(size_t, size_t)>& pr
 		}
 	};
 	report(0, true);
-	if (tilesets.count("Others") && tilesets.count("NPCs")
+	if (other_tileset_valid && tilesets.count("Others") && tilesets.count("NPCs")
 		&& cur_creature_count == other_tileset_creature_count
-		&& static_cast<int64_t>(cur_item_maxid) == other_tileset_item_maxid) {
+		&& itemRevision == other_tileset_item_revision
+		&& creatureRevision == other_tileset_creature_revision) {
 		report(total, true);
 		return;
 	}
@@ -427,7 +704,10 @@ void Materials::createOtherTileset(const std::function<void(size_t, size_t)>& pr
 	}
 
 	other_tileset_creature_count = cur_creature_count;
-	other_tileset_item_maxid = static_cast<int64_t>(cur_item_maxid);
+	other_tileset_item_revision = itemRevision;
+	other_tileset_creature_revision = creatureRevision;
+	other_tileset_valid = true;
+	bumpPaletteRevision();
 	report(total, true);
 }
 
@@ -466,7 +746,7 @@ bool Materials::hasCollections(const TilesetContainer& tilesets) {
 	return false;
 }
 
-void Materials::addToTileset(const std::string& tilesetName, int itemId, TilesetCategoryType categoryType) {
+void Materials::addToTileset(const std::string& tilesetName, uint32_t itemId, TilesetCategoryType categoryType) {
 	ItemType& it = g_items[itemId];
 
 	if (it.id == 0) {
@@ -501,6 +781,7 @@ void Materials::addToTileset(const std::string& tilesetName, int itemId, Tileset
 		}
 		if (!category->containsBrush(brush)) {
 			category->brushlist.push_back(brush);
+			invalidateOtherTileset();
 		}
 		it.in_other_tileset = true;
 	}

@@ -108,7 +108,7 @@ LearnedBorderResult BorderLearningAnalyzer::inferBorder(
 		return result;
 	}
 
-	std::map<uint16_t, CandidateStats> candidateStats;
+	std::map<uint32_t, CandidateStats> candidateStats;
 	for (const auto& tile : snapshot.tiles) {
 		for (const auto& item : tile.items) {
 			++candidateStats[item.itemId].totalOccurrences;
@@ -190,7 +190,7 @@ LearnedBorderResult BorderLearningAnalyzer::inferBorder(
 		result.boundaryObservations.push_back(std::move(boundaryObservation));
 	}
 
-	std::set<uint16_t> unclassifiedItems;
+	std::set<uint32_t> unclassifiedItems;
 	for (auto& [itemId, stats] : candidateStats) {
 		if (stats.boundaryOccurrences == 0) {
 			continue;
@@ -244,7 +244,7 @@ LearnedBorderResult BorderLearningAnalyzer::inferBorder(
 	}
 
 	double assignedConfidenceTotal = 0.0;
-	std::set<uint16_t> assignedItems;
+	std::set<uint32_t> assignedItems;
 	for (size_t edgeIndex = NORTH_HORIZONTAL; edgeIndex <= SOUTHWEST_DIAGONAL; ++edgeIndex) {
 		auto& slot = result.slots[edgeIndex];
 		std::sort(slot.alternatives.begin(), slot.alternatives.end(), [](const BorderLearningCandidate& lhs, const BorderLearningCandidate& rhs) {
@@ -298,8 +298,8 @@ std::vector<BorderLearningExistingMatch> BorderLearningAnalyzer::matchExistingBo
 		BorderLearningExistingMatch match;
 		match.borderId = definition.borderId;
 		for (size_t edgeIndex = NORTH_HORIZONTAL; edgeIndex <= SOUTHWEST_DIAGONAL; ++edgeIndex) {
-			const uint16_t learnedItem = result.slots[edgeIndex].itemId;
-			const uint16_t existingItem = definition.items[edgeIndex];
+			const uint32_t learnedItem = result.slots[edgeIndex].itemId;
+			const uint32_t existingItem = definition.items[edgeIndex];
 			match.learnedSlots += learnedItem != 0 ? 1 : 0;
 			match.existingSlots += existingItem != 0 ? 1 : 0;
 			if (learnedItem == 0) {
@@ -343,7 +343,7 @@ BorderLearningValidation BorderLearningAnalyzer::validateLearnedBorder(const Lea
 				++validation.unresolvedRoles;
 				continue;
 			}
-			const uint16_t learnedItem = result.slots[edge].itemId;
+			const uint32_t learnedItem = result.slots[edge].itemId;
 			if (std::find(observation.candidateItemIds.begin(), observation.candidateItemIds.end(), learnedItem) != observation.candidateItemIds.end()) {
 				++validation.matchedRoles;
 			} else {

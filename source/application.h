@@ -26,6 +26,7 @@
 #include "process_com.h"
 #include "map_display.h"
 #include "welcome_dialog.h"
+#include <wx/timer.h>
 
 class Item;
 class Creature;
@@ -43,6 +44,8 @@ public:
 	virtual void MacOpenFiles(const wxArrayString& fileNames);
 	int OnExit() override;
 	int OnRun() override;
+	// Non-zero when a command-line audit failed; returned by OnRun().
+	int m_audit_exit_code = 0;
 	void Unload();
 	void ShutdownServices();
 	bool RequestApplicationRestart();
@@ -109,6 +112,7 @@ public:
 protected:
 	MainMenuBar* menu_bar;
 	MainToolBar* tool_bar;
+	wxTimer workspaceAssetTimer;
 
 	friend class Application;
 	friend class GUI;

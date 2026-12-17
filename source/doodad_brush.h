@@ -83,7 +83,7 @@ public:
 	bool oneSizeFitsAll() const override {
 		return one_size;
 	}
-	int getLookID() const override {
+	int64_t getLookID() const override {
 		return look_id;
 	}
 	int getMaxVariation() const override {
@@ -98,7 +98,7 @@ public:
 
 protected:
 	std::string name;
-	uint16_t look_id;
+	uint32_t look_id;
 
 	int thickness;
 	int thickness_ceiling;
@@ -124,7 +124,7 @@ protected:
 	struct AlternativeBlock {
 		AlternativeBlock();
 		~AlternativeBlock();
-		bool ownsItem(uint16_t id) const;
+		bool ownsItem(uint32_t id) const;
 		std::vector<SingleBlock> single_items;
 		std::vector<CompositeBlock> composite_items;
 

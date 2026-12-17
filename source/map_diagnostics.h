@@ -50,7 +50,7 @@ struct MapDiagnosticIssue {
 	Position position;
 	std::string summary;
 	std::string detail;
-	uint16_t itemId = 0;
+	uint32_t itemId = 0;
 	uint16_t actionId = 0;
 	uint16_t uniqueId = 0;
 };
@@ -70,7 +70,7 @@ struct MapDiagnosticFilter {
 
 struct MapDiagnosticOccurrence {
 	Position position;
-	uint16_t itemId = 0;
+	uint32_t itemId = 0;
 };
 
 using MapDiagnosticOccurrences = std::map<uint16_t, std::vector<MapDiagnosticOccurrence>>;

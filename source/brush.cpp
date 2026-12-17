@@ -94,6 +94,80 @@ void Brushes::init() {
 	CarpetBrush::init();
 }
 
+namespace {
+	// Brush-owned ItemType state written by the brush loaders. A rejected load
+	// restores it so no item keeps flags from a brush that was not accepted.
+	struct ItemBrushState {
+		ItemType* item;
+		Brush* brush;
+		Brush* doodadBrush;
+		ItemGroup_t group;
+		uint32_t groundEquivalent;
+		uint32_t borderGroup;
+		BorderType borderAlignment;
+		bool hasEquivalent;
+		bool wallHateMe;
+		bool alwaysOnBottom;
+		bool isBorder;
+		bool isOptionalBorder;
+		bool isWall;
+		bool isBrushDoor;
+		bool isOpen;
+		bool isLocked;
+		bool isTable;
+		bool isCarpet;
+	};
+
+	std::vector<ItemBrushState> CaptureReferencedItems(pugi::xml_node node) {
+		std::vector<ItemBrushState> states;
+		std::unordered_set<uint32_t> seen;
+		std::vector<pugi::xml_node> pending { node };
+		while (!pending.empty()) {
+			const pugi::xml_node current = pending.back();
+			pending.pop_back();
+			for (const pugi::xml_attribute attribute : current.attributes()) {
+				const long long value = attribute.as_llong(0);
+				if (value <= 0 || value > std::numeric_limits<uint32_t>::max()) {
+					continue;
+				}
+				const uint32_t id = static_cast<uint32_t>(value);
+				if (!g_items.typeExists(id) || !seen.insert(id).second) {
+					continue;
+				}
+				ItemType& item = g_items[id];
+				states.push_back({ &item, item.brush, item.doodad_brush, item.group, item.ground_equivalent, item.border_group, item.border_alignment, item.has_equivalent, item.wall_hate_me, item.alwaysOnBottom, item.isBorder, item.isOptionalBorder, item.isWall, item.isBrushDoor, item.isOpen, item.isLocked, item.isTable, item.isCarpet });
+			}
+			for (pugi::xml_node child = current.first_child(); child; child = child.next_sibling()) {
+				pending.push_back(child);
+			}
+		}
+		return states;
+	}
+
+	void RestoreReferencedItems(const std::vector<ItemBrushState>& states) {
+		for (const ItemBrushState& state : states) {
+			ItemType& item = *state.item;
+			item.brush = state.brush;
+			item.doodad_brush = state.doodadBrush;
+			item.group = state.group;
+			item.ground_equivalent = state.groundEquivalent;
+			item.border_group = state.borderGroup;
+			item.border_alignment = state.borderAlignment;
+			item.has_equivalent = state.hasEquivalent;
+			item.wall_hate_me = state.wallHateMe;
+			item.alwaysOnBottom = state.alwaysOnBottom;
+			item.isBorder = state.isBorder;
+			item.isOptionalBorder = state.isOptionalBorder;
+			item.isWall = state.isWall;
+			item.isBrushDoor = state.isBrushDoor;
+			item.isOpen = state.isOpen;
+			item.isLocked = state.isLocked;
+			item.isTable = state.isTable;
+			item.isCarpet = state.isCarpet;
+		}
+	}
+}
+
 bool Brushes::unserializeBrush(pugi::xml_node node, wxArrayString& warnings) {
 	pugi::xml_attribute attribute;
 	if (!(attribute = node.attribute("name"))) {
@@ -108,6 +182,7 @@ bool Brushes::unserializeBrush(pugi::xml_node node, wxArrayString& warnings) {
 	}
 
 	Brush* brush = getBrush(brushName);
+	std::unique_ptr<Brush> newBrush;
 	if (!brush) {
 		if (!(attribute = node.attribute("type"))) {
 			warnings.push_back("Couldn't read brush type");
@@ -133,39 +208,46 @@ bool Brushes::unserializeBrush(pugi::xml_node node, wxArrayString& warnings) {
 		}
 
 		ASSERT(brush);
+		newBrush.reset(brush);
 		brush->setName(brushName);
 	}
 
 	if (!node.first_child()) {
-		brushes.insert(std::make_pair(brush->getName(), brush));
+		if (newBrush) {
+			brushes.emplace(brushName, newBrush.get());
+			newBrush.release();
+		}
 		return true;
 	}
 
 	wxArrayString subWarnings;
-	brush->load(node, subWarnings);
+	const std::vector<ItemBrushState> referencedItems = CaptureReferencedItems(node);
+	const bool loaded = brush->load(node, subWarnings);
 
 	if (!subWarnings.empty()) {
 		warnings.push_back(wxString("Errors while loading brush \"") << wxstr(brush->getName()) << "\"");
 		warnings.insert(warnings.end(), subWarnings.begin(), subWarnings.end());
 	}
 
-	if (brush->getName() == "all" || brush->getName() == "none") {
-		warnings.push_back(wxString("Using reserved brushname '") << wxstr(brush->getName()) << "'.");
-		delete brush;
+	if (!loaded) {
+		RestoreReferencedItems(referencedItems);
+		if (newBrush) {
+			g_items.forEachItemType([brush](ItemType& item) {
+				if (item.brush == brush) {
+					item.brush = nullptr;
+				}
+				if (item.doodad_brush == brush) {
+					item.doodad_brush = nullptr;
+				}
+			});
+		}
 		return false;
 	}
 
-	Brush* otherBrush = getBrush(brush->getName());
-	if (otherBrush) {
-		if (otherBrush != brush) {
-			warnings.push_back(wxString("Duplicate brush name ") << wxstr(brush->getName()) << ". Undefined behaviour may ensue.");
-		} else {
-			// Don't insert
-			return true;
-		}
+	if (newBrush) {
+		brushes.emplace(brushName, newBrush.get());
+		newBrush.release();
 	}
-
-	brushes.insert(std::make_pair(brush->getName(), brush));
 	return true;
 }
 
@@ -177,14 +259,17 @@ bool Brushes::unserializeBorder(pugi::xml_node node, wxArrayString& warnings) {
 	}
 
 	uint32_t id = attribute.as_uint();
-	if (borders[id]) {
+	if (id == 0 || borders.count(id) != 0) {
 		warnings.push_back("Border ID " + std::to_string(id) + " already exists");
 		return false;
 	}
 
-	auto* border = newd AutoBorder(id);
-	border->load(node, warnings);
-	borders[id] = border;
+	std::unique_ptr<AutoBorder> border(newd AutoBorder(id));
+	if (!border->load(node, warnings)) {
+		return false;
+	}
+	borders.emplace(id, border.get());
+	border.release();
 	return true;
 }
 
@@ -263,7 +348,7 @@ std::string FlagBrush::getName() const {
 	return "Unknown flag brush";
 }
 
-int FlagBrush::getLookID() const {
+int64_t FlagBrush::getLookID() const {
 	switch (flag) {
 		case TILESTATE_PROTECTIONZONE:
 			return EDITOR_SPRITE_PZ_TOOL;
@@ -327,7 +412,7 @@ std::string DoorBrush::getName() const {
 	}
 }
 
-int DoorBrush::getLookID() const {
+int64_t DoorBrush::getLookID() const {
 	switch (doortype) {
 		case WALL_DOOR_NORMAL:
 			return EDITOR_SPRITE_DOOR_NORMAL;
@@ -367,7 +452,7 @@ void DoorBrush::switchDoor(Item* item) {
 		return;
 	}
 
-	uint16_t oppositeVariant = 0; // give locked/unlocked variant if preferred is unavailable
+	uint32_t oppositeVariant = 0; // give locked/unlocked variant if preferred is unavailable
 	bool prefLocked = g_gui.HasDoorLocked();
 
 	for (auto iter = wb->door_items[wall_alignment].begin(); iter != wb->door_items[wall_alignment].end(); ++iter) {
@@ -411,7 +496,7 @@ bool DoorBrush::canDraw(BaseMap* map, const Position& position) const {
 
 	BorderType wall_alignment = item->getWallAlignment();
 
-	uint16_t discarded_id = 0; // The id of a discarded match
+	uint32_t discarded_id = 0; // The id of a discarded match
 	bool close_match = false;
 
 	bool open = false;
@@ -485,7 +570,7 @@ void DoorBrush::draw(BaseMap* map, Tile* tile, void* parameter) {
 
 		BorderType wall_alignment = item->getWallAlignment();
 
-		uint16_t discarded_id = 0; // The id of a discarded match
+		uint32_t discarded_id = 0; // The id of a discarded match
 		bool close_match = false;
 		bool perfect_match = false;
 
@@ -629,7 +714,7 @@ std::string OptionalBorderBrush::getName() const {
 	return "Optional Border Tool";
 }
 
-int OptionalBorderBrush::getLookID() const {
+int64_t OptionalBorderBrush::getLookID() const {
 	return EDITOR_SPRITE_OPTIONAL_BORDER_TOOL;
 }
 

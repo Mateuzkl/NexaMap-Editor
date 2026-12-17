@@ -52,7 +52,7 @@ public:
 	void setHouse(const House* house);
 
 	uint32_t getHouseID() const;
-	int getLookID() const override {
+	int64_t getLookID() const override {
 		return 0;
 	} // We don't have a graphic
 	std::string getName() const override {

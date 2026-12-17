@@ -44,7 +44,7 @@ public:
 	bool canDrag() const override {
 		return true;
 	}
-	int getLookID() const override;
+	int64_t getLookID() const override;
 	std::string getName() const override;
 	ItemType* getItemType() const {
 		return itemtype;

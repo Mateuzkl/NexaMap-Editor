@@ -2055,7 +2055,7 @@ void MapDrawer::BlitSquare(int sx, int sy, int red, int green, int blue, int alp
 
 void MapDrawer::DrawRawBrush(int screenx, int screeny, ItemType* itemType, uint8_t r, uint8_t g, uint8_t b, uint8_t alpha) {
 	GameSprite* spr = itemType->sprite;
-	uint16_t cid = itemType->clientID;
+	const uint32_t cid = itemType->clientID;
 
 	switch (cid) {
 		// Yellow invisible stairs tile
@@ -2099,7 +2099,7 @@ void MapDrawer::WriteTooltip(Tile* tile, Item* item, std::ostringstream& stream,
 		return;
 	}
 
-	const uint16_t id = item->getID();
+	const uint32_t id = item->getID();
 	if (id < 100) {
 		return;
 	}

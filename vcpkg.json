@@ -1,6 +1,6 @@
 {
 	"$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
-	"builtin-baseline": "67972e92edd181d433927b42d8ab4bfa52ac164a",
+	"builtin-baseline": "214e3655d3430cdef077aa0589f4861579a791bb",
 	"dependencies": [
 		{ "name": "openssl", "platform": "!windows" },
 		"fmt",

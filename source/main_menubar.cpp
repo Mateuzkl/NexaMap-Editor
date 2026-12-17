@@ -2790,7 +2790,7 @@ void MainMenuBar::RemoveDuplicatedItems(bool onSelection /* = false */) {
 }
 
 namespace SearchWallsUponWalls {
-	bool hasDifferentID(const std::unordered_set<uint16_t>& itemIDs, uint16_t itemID) {
+	bool hasDifferentID(const std::unordered_set<uint32_t>& itemIDs, uint32_t itemID) {
 		return itemIDs.size() > (itemIDs.count(itemID) > 0 ? 1u : 0u);
 	}
 
@@ -2799,15 +2799,15 @@ namespace SearchWallsUponWalls {
 			return false;
 		}
 
-		std::unordered_set<uint16_t> wallOrDoorIDs;
-		std::unordered_set<uint16_t> blockingWallOrDoorIDs;
+		std::unordered_set<uint32_t> wallOrDoorIDs;
+		std::unordered_set<uint32_t> blockingWallOrDoorIDs;
 
 		for (const Item* item : tile->items) {
 			if (!item || (!item->isWall() && !item->isDoor())) {
 				continue;
 			}
 
-			const uint16_t itemID = item->getID();
+			const uint32_t itemID = item->getID();
 			if (hasDifferentID(blockingWallOrDoorIDs, itemID)) {
 				return true;
 			}

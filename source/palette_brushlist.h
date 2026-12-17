@@ -29,6 +29,7 @@
 #include <wx/srchctrl.h>
 
 #include <string_view>
+#include <optional>
 
 enum BrushListType {
 	BRUSHLIST_LARGE_ICONS,
@@ -194,6 +195,9 @@ public:
 	// Sets the display type (list or icons)
 	void SetListType(BrushListType ltype);
 	void SetListType(const wxString& ltype);
+	BrushListType GetListType() const {
+		return list_type;
+	}
 	// Assigns a tileset to this list
 	void AssignTileset(const TilesetCategory* tileset);
 
@@ -302,6 +306,9 @@ public:
 	void SetShowLabels(bool show);
 	void SetTileSize(int sizePx);
 	void ApplyTheme();
+	// Adds pages for tilesets whose category gained brushes after this panel
+	// was built, such as Smart groups filled by a new classification.
+	void SyncTilesetPages(const TilesetContainer& tilesets);
 
 	// Search and filter operations
 	void ResetFilter();
@@ -340,6 +347,7 @@ protected:
 	std::string m_filterQuery;
 	bool m_filterAll;
 	std::vector<PaletteSearchResult> m_globalResults;
+	uint64_t m_globalResultsRevision = 0;
 
 	TilesetSortKey m_sortKey;
 	TilesetSortDirection m_sortDir;
@@ -347,6 +355,8 @@ protected:
 	bool m_showLabels;
 	int m_tileSize;
 	bool m_hasTileSizeOverride;
+	// Last list style applied to every page; pages added later inherit it.
+	std::optional<BrushListType> m_listType;
 
 	const TilesetContainer* m_tilesets;
 	std::weak_ptr<EditorResourceSession> m_resourceSession;

@@ -39,7 +39,7 @@ CreatureBrush::~CreatureBrush() {
 	////
 }
 
-int CreatureBrush::getLookID() const {
+int64_t CreatureBrush::getLookID() const {
 	return 0;
 }
 

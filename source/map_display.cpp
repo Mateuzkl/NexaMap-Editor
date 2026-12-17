@@ -2734,7 +2734,7 @@ void MapCanvas::OnOpenBorderWorkspace(wxCommandEvent& WXUNUSED(event)) {
 		return;
 	}
 
-	std::map<int, size_t> itemCounts;
+	std::map<uint32_t, size_t> itemCounts;
 	if (editor.selection.size() == 1) {
 		Tile* tile = PopupSelectedTile(editor);
 		if (!tile) {

@@ -77,6 +77,9 @@ public:
 	void applyWorkspaceCreature(std::unique_ptr<CreatureType> creatureType, bool standard = true);
 
 	bool hasMissing() const;
+	uint64_t getRevision() const {
+		return revision;
+	}
 	size_t size() const {
 		return creature_map.size();
 	}
@@ -95,6 +98,9 @@ public:
 	bool importNpcsFromLuaDir(const wxString& directory, wxString& error, wxArrayString& warnings, const ImportProgress& progress = {}, bool updatePalettes = true, ImportedCreatureList* importedList = nullptr);
 
 	bool saveToXML(const FileName& filename);
+
+private:
+	uint64_t revision = 0;
 };
 
 extern CreatureDatabase g_creatures;

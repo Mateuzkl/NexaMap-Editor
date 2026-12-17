@@ -39,11 +39,11 @@ CarpetBrush::~CarpetBrush() {
 bool CarpetBrush::load(pugi::xml_node node, wxArrayString& warnings) {
 	pugi::xml_attribute attribute;
 	if ((attribute = node.attribute("lookid"))) {
-		look_id = xmlAttributeAsUint16(attribute);
+		look_id = xmlAttributeAsUint32(attribute);
 	}
 
 	if ((attribute = node.attribute("server_lookid"))) {
-		look_id = g_items[xmlAttributeAsUint16(attribute)].clientID;
+		look_id = g_items[xmlAttributeAsUint32(attribute)].clientID;
 	}
 
 	for (pugi::xml_node childNode = node.first_child(); childNode; childNode = childNode.next_sibling()) {
@@ -80,7 +80,7 @@ bool CarpetBrush::load(pugi::xml_node node, wxArrayString& warnings) {
 				continue;
 			}
 
-			const int32_t id = attribute.as_int();
+			const uint32_t id = xmlAttributeAsUint32(attribute);
 			if (!(attribute = subChildNode.attribute("chance"))) {
 				warnings.push_back("Could not read chance tag of item node\n");
 				continue;
@@ -116,7 +116,7 @@ bool CarpetBrush::load(pugi::xml_node node, wxArrayString& warnings) {
 				continue;
 			}
 
-			const uint16_t id = xmlAttributeAsUint16(attribute);
+			const uint32_t id = xmlAttributeAsUint32(attribute);
 
 			ItemType& it = g_items[id];
 			if (it.id == 0) {
@@ -259,15 +259,15 @@ void CarpetBrush::doCarpets(BaseMap* map, Tile* tile) {
 		}
 
 		// border type is always valid.
-		const uint16_t id = carpetBrush->getRandomCarpet(static_cast<BorderType>(carpet_types[tileData]));
+		const uint32_t id = carpetBrush->getRandomCarpet(static_cast<BorderType>(carpet_types[tileData]));
 		if (id != 0) {
 			item->setID(id);
 		}
 	}
 }
 
-uint16_t CarpetBrush::getRandomCarpet(BorderType alignment) {
-	static const auto findRandomCarpet = [](const CarpetNode& node) -> uint16_t {
+uint32_t CarpetBrush::getRandomCarpet(BorderType alignment) {
+	static const auto findRandomCarpet = [](const CarpetNode& node) -> uint32_t {
 		int32_t chance = random(1, node.total_chance);
 		for (const CarpetType& carpetType : node.items) {
 			if (chance <= carpetType.chance) {
@@ -285,7 +285,7 @@ uint16_t CarpetBrush::getRandomCarpet(BorderType alignment) {
 
 	node = carpet_items[CARPET_CENTER];
 	if (alignment != CARPET_CENTER && node.total_chance > 0) {
-		const uint16_t id = findRandomCarpet(node);
+		const uint32_t id = findRandomCarpet(node);
 		if (id != 0) {
 			return id;
 		}
@@ -295,7 +295,7 @@ uint16_t CarpetBrush::getRandomCarpet(BorderType alignment) {
 	for (int32_t i = 0; i < 12; ++i) {
 		node = carpet_items[i];
 		if (node.total_chance > 0) {
-			const uint16_t id = findRandomCarpet(node);
+			const uint32_t id = findRandomCarpet(node);
 			if (id != 0) {
 				return id;
 			}

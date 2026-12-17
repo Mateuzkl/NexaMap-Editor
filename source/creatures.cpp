@@ -318,6 +318,7 @@ CreatureDatabase::~CreatureDatabase() {
 }
 
 void CreatureDatabase::clear() {
+	++revision;
 	for (auto iter = creature_map.begin(); iter != creature_map.end(); ++iter) {
 		delete iter->second;
 	}
@@ -326,6 +327,7 @@ void CreatureDatabase::clear() {
 
 void CreatureDatabase::swap(CreatureDatabase& other) noexcept {
 	creature_map.swap(other.creature_map);
+	std::swap(revision, other.revision);
 }
 
 CreatureType* CreatureDatabase::operator[](const std::string& name) {
@@ -346,6 +348,7 @@ CreatureType* CreatureDatabase::addMissingCreatureType(const std::string& name, 
 	ct->outfit.lookType = 130;
 
 	creature_map.insert(std::make_pair(as_lower_str(name), ct));
+	++revision;
 	return ct;
 }
 
@@ -359,6 +362,7 @@ CreatureType* CreatureDatabase::addCreatureType(const std::string& name, bool is
 	ct->outfit = outfit;
 
 	creature_map.insert(std::make_pair(as_lower_str(name), ct));
+	++revision;
 	return ct;
 }
 
@@ -367,6 +371,7 @@ void CreatureDatabase::applyWorkspaceCreature(std::unique_ptr<CreatureType> crea
 		return;
 	}
 	addOrUpdateLuaCreature(creature_map, creatureType.release(), standard);
+	++revision;
 }
 
 bool CreatureDatabase::hasMissing() const {
@@ -439,6 +444,7 @@ bool CreatureDatabase::loadFromXML(const FileName& filename, bool standard, wxSt
 			} else {
 				const std::string key = as_lower_str(creatureType->name);
 				creature_map.emplace(key, creatureType.get());
+				++revision;
 				creatureType.release();
 			}
 		}
@@ -487,10 +493,16 @@ bool CreatureDatabase::importXMLFromOT(const FileName& filename, wxString& error
 			if (creatureType) {
 				CreatureType* current = (*this)[creatureType->name];
 				if (current) {
+					CreatureBrush* currentBrush = current->brush;
+					const bool inOtherTileset = current->in_other_tileset;
 					*current = *creatureType;
+					current->brush = currentBrush;
+					current->in_other_tileset = inOtherTileset;
+					++revision;
 					delete creatureType;
 				} else {
 					creature_map[as_lower_str(creatureType->name)] = creatureType;
+					++revision;
 
 					Tileset* tileSet = nullptr;
 					if (creatureType->isNpc) {
@@ -514,10 +526,16 @@ bool CreatureDatabase::importXMLFromOT(const FileName& filename, wxString& error
 			CreatureType* current = (*this)[creatureType->name];
 
 			if (current) {
+				CreatureBrush* currentBrush = current->brush;
+				const bool inOtherTileset = current->in_other_tileset;
 				*current = *creatureType;
+				current->brush = currentBrush;
+				current->in_other_tileset = inOtherTileset;
+				++revision;
 				delete creatureType;
 			} else {
 				creature_map[as_lower_str(creatureType->name)] = creatureType;
+				++revision;
 
 				Tileset* tileSet = nullptr;
 				if (creatureType->isNpc) {
@@ -552,6 +570,7 @@ bool CreatureDatabase::importLuaFromOT(const FileName& filename, wxString& error
 	}
 
 	addOrUpdateLuaCreature(creature_map, creatureType, false);
+	++revision;
 	g_materials.createOtherTileset();
 	return true;
 }
@@ -677,10 +696,16 @@ static bool importLuaDirectory(
 }
 
 bool CreatureDatabase::importMonstersFromLuaDir(const wxString& directory, wxString& error, wxArrayString& warnings, const ImportProgress& progress, bool updatePalettes, ImportedCreatureList* importedList) {
+	// Updates happen in place; bump first so the palette rebuild at the end of the
+	// import sees a new revision even when the creature count is unchanged.
+	++revision;
 	return importLuaDirectory(creature_map, directory, LuaCreatureKind::Monster, error, warnings, "monsters", progress, updatePalettes, importedList);
 }
 
 bool CreatureDatabase::importNpcsFromLuaDir(const wxString& directory, wxString& error, wxArrayString& warnings, const ImportProgress& progress, bool updatePalettes, ImportedCreatureList* importedList) {
+	// Updates happen in place; bump first so the palette rebuild at the end of the
+	// import sees a new revision even when the creature count is unchanged.
+	++revision;
 	return importLuaDirectory(creature_map, directory, LuaCreatureKind::Npc, error, warnings, "NPCs", progress, updatePalettes, importedList);
 }
 

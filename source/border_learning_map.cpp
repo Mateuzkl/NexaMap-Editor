@@ -30,11 +30,11 @@ namespace {
 		std::vector<BorderLearningGroundFamily>& families,
 		std::map<uint64_t, BorderGroundFamilyIndex>& familyIndices
 	) {
-		if (!ground || ground->getID() > std::numeric_limits<uint16_t>::max()) {
+		if (!ground || !g_items.typeExists(ground->getID())) {
 			return BORDER_GROUND_FAMILY_NONE;
 		}
 
-		const uint16_t groundItemId = static_cast<uint16_t>(ground->getID());
+		const uint32_t groundItemId = ground->getID();
 		GroundBrush* brush = ground->getGroundBrush();
 		const uint64_t key = brush ? static_cast<uint64_t>(brush->getID()) : unknownGroundKeyFlag | groundItemId;
 		auto found = familyIndices.find(key);
@@ -60,18 +60,18 @@ namespace {
 } // namespace
 
 BorderLearningSnapshot BorderLearningScanner::capture(const Selection& selection, const BaseMap& map, int floor) {
-	BorderLearningSnapshot snapshot;
-	snapshot.floor = floor;
-
 	std::vector<const Tile*> selectedTiles;
 	selectedTiles.reserve(selection.size());
 	for (const Tile* tile : selection) {
-		if (tile->getZ() == floor) {
-			selectedTiles.push_back(tile);
-		} else {
-			++snapshot.ignoredOtherFloorTiles;
-		}
+		selectedTiles.push_back(tile);
 	}
+	return captureTiles(std::move(selectedTiles), map, floor);
+}
+
+BorderLearningSnapshot BorderLearningScanner::captureTiles(std::vector<const Tile*> selectedTiles, const BaseMap& map, int floor) {
+	BorderLearningSnapshot snapshot;
+	snapshot.floor = floor;
+	snapshot.ignoredOtherFloorTiles = std::erase_if(selectedTiles, [floor](const Tile* tile) { return tile->getZ() != floor; });
 	std::sort(selectedTiles.begin(), selectedTiles.end(), [](const Tile* lhs, const Tile* rhs) {
 		return lhs->getPosition() < rhs->getPosition();
 	});
@@ -82,21 +82,19 @@ BorderLearningSnapshot BorderLearningScanner::capture(const Selection& selection
 	for (const Tile* tile : selectedTiles) {
 		BorderLearningTile captured;
 		captured.position = tile->getPosition();
-		captured.groundItemId = (tile->ground && tile->ground->getID() <= std::numeric_limits<uint16_t>::max())
-			? static_cast<uint16_t>(tile->ground->getID())
-			: 0;
+		captured.groundItemId = tile->ground ? tile->ground->getID() : 0;
 		captured.groundFamily = captureGroundFamily(tile->ground, snapshot.groundFamilies, familyIndices);
 
 		captured.items.reserve(tile->items.size());
 		for (size_t stackIndex = 0; stackIndex < tile->items.size(); ++stackIndex) {
 			const Item* item = tile->items[stackIndex];
 			const ItemType& itemType = g_items[item->getID()];
-			if (item->getID() > std::numeric_limits<uint16_t>::max() || itemType.clientID > std::numeric_limits<uint16_t>::max()) {
+			if (!itemType.id) {
 				continue;
 			}
 			captured.items.push_back({
-				static_cast<uint16_t>(item->getID()),
-				static_cast<uint16_t>(itemType.clientID),
+				item->getID(),
+				itemType.clientID,
 				static_cast<uint16_t>(std::min<size_t>(stackIndex, std::numeric_limits<uint16_t>::max())),
 				itemType.isBorder,
 				itemType.alwaysOnBottom,

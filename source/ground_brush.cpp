@@ -53,7 +53,7 @@ int AutoBorder::edgeNameToID(const std::string& edgename) {
 	return BORDER_NONE;
 }
 
-bool AutoBorder::load(pugi::xml_node node, wxArrayString& warnings, GroundBrush* owner, uint16_t ground_equivalent) {
+bool AutoBorder::load(pugi::xml_node node, wxArrayString& warnings, GroundBrush* owner, uint32_t ground_equivalent) {
 	ASSERT(ground ? ground_equivalent != 0 : true);
 
 	pugi::xml_attribute attribute;
@@ -74,7 +74,7 @@ bool AutoBorder::load(pugi::xml_node node, wxArrayString& warnings, GroundBrush*
 			continue;
 		}
 
-		const uint16_t itemid = xmlAttributeAsUint16(attribute);
+		const uint32_t itemid = xmlAttributeAsUint32(attribute);
 		if (!(attribute = childNode.attribute("edge"))) {
 			continue;
 		}
@@ -206,7 +206,7 @@ bool GroundBrush::parseBorderSpecificCases(pugi::xml_node childNode, BorderBlock
 							continue;
 						}
 
-						int32_t match_itemid = attribute.as_int();
+						const uint32_t match_itemid = xmlAttributeAsUint32(attribute);
 						if (!specificCaseBlock) {
 							specificCaseBlock = newd SpecificCaseBlock();
 						}
@@ -233,7 +233,7 @@ bool GroundBrush::parseBorderSpecificCases(pugi::xml_node childNode, BorderBlock
 							continue;
 						}
 
-						const int32_t with_id = attribute.as_int();
+						const uint32_t with_id = xmlAttributeAsUint32(attribute);
 						auto itt = g_brushes.borders.find(border_id);
 						if (itt == g_brushes.borders.end()) {
 							warnings.push_back("Unknown border id in specific case match block " + std::to_string(border_id));
@@ -261,12 +261,12 @@ bool GroundBrush::parseBorderSpecificCases(pugi::xml_node childNode, BorderBlock
 							continue;
 						}
 
-						const int32_t to_replace_id = attribute.as_int();
+						const uint32_t to_replace_id = xmlAttributeAsUint32(attribute);
 						if (!(attribute = actionChild.attribute("with"))) {
 							continue;
 						}
 
-						const int32_t with_id = attribute.as_int();
+						const uint32_t with_id = xmlAttributeAsUint32(attribute);
 						ItemType& it = g_items[with_id];
 						if (it.id == 0) {
 							warnings.push_back("Unknown replacement item id " + std::to_string(with_id) + " in border specific case.");
@@ -303,11 +303,11 @@ bool GroundBrush::parseBorderSpecificCases(pugi::xml_node childNode, BorderBlock
 bool GroundBrush::load(pugi::xml_node node, wxArrayString& warnings) {
 	pugi::xml_attribute attribute;
 	if ((attribute = node.attribute("lookid"))) {
-		look_id = xmlAttributeAsUint16(attribute);
+		look_id = xmlAttributeAsUint32(attribute);
 	}
 
 	if ((attribute = node.attribute("server_lookid"))) {
-		look_id = g_items[xmlAttributeAsUint16(attribute)].clientID;
+		look_id = g_items[xmlAttributeAsUint32(attribute)].clientID;
 	}
 
 	if ((attribute = node.attribute("z-order"))) {
@@ -325,7 +325,7 @@ bool GroundBrush::load(pugi::xml_node node, wxArrayString& warnings) {
 	for (pugi::xml_node childNode = node.first_child(); childNode; childNode = childNode.next_sibling()) {
 		const std::string& childName = as_lower_str(childNode.name());
 		if (childName == "item") {
-			const uint16_t itemId = xmlAttributeAsUint16(childNode.attribute("id"));
+			const uint32_t itemId = xmlAttributeAsUint32(childNode.attribute("id"));
 			const int32_t chance = childNode.attribute("chance").as_int();
 
 			ItemType& it = g_items[itemId];
@@ -366,7 +366,7 @@ bool GroundBrush::load(pugi::xml_node node, wxArrayString& warnings) {
 			}
 
 			if ((attribute = childNode.attribute("ground_equivalent"))) {
-				const uint16_t ground_equivalent = xmlAttributeAsUint16(attribute);
+				const uint32_t ground_equivalent = xmlAttributeAsUint32(attribute);
 
 				// Load from inline definition
 				const ItemType& it = g_items[ground_equivalent];
@@ -408,7 +408,7 @@ bool GroundBrush::load(pugi::xml_node node, wxArrayString& warnings) {
 					continue;
 				}
 
-				const uint16_t ground_equivalent = xmlAttributeAsUint16(attribute);
+				const uint32_t ground_equivalent = xmlAttributeAsUint32(attribute);
 				const ItemType& it = g_items[ground_equivalent];
 				if (it.id == 0) {
 					warnings.push_back("Invalid id of ground dependency equivalent item.\n");
@@ -580,7 +580,7 @@ void GroundBrush::draw(BaseMap* map, Tile* tile, void* parameter) {
 		}
 	}
 	const int chance = random(1, total_chance);
-	uint16_t id = 0;
+	uint32_t id = 0;
 	auto it = std::find_if(border_items.begin(), border_items.end(), [chance](const ItemChanceBlock& item) {
 		return chance < item.chance;
 	});
@@ -966,7 +966,7 @@ void GroundBrush::doBorders(BaseMap* map, Tile* tile) {
 				}
 
 				// printf("\tInvestigating first item id:%d\n", item->getID());
-				matches += static_cast<uint32_t>(std::count_if(specificCaseBlock->items_to_match.begin(), specificCaseBlock->items_to_match.end(), [item](uint16_t matchId) {
+				matches += static_cast<uint32_t>(std::count_if(specificCaseBlock->items_to_match.begin(), specificCaseBlock->items_to_match.end(), [item](uint32_t matchId) {
 					return item->getID() == matchId;
 				}));
 			}
@@ -986,7 +986,7 @@ void GroundBrush::doBorders(BaseMap* map, Tile* tile) {
 					}
 
 					bool inc = true;
-					for (const uint16_t matchId : specificCaseBlock->items_to_match) {
+					for (const uint32_t matchId : specificCaseBlock->items_to_match) {
 						if (item->getID() == matchId) {
 							if (!replaced && item->getID() == specificCaseBlock->to_replace_id) {
 								// replace the matching border, delete everything else
