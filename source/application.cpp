@@ -595,7 +595,7 @@ void Application::OnEventLoopEnter(wxEventLoopBase* loop) {
 	}
 	m_startup = false;
 
-	if (argc == 4 && argv[1] == "--benchmark-workspace") {
+	if ((argc == 4 || argc == 5) && argv[1] == "--benchmark-workspace") {
 		const wxString mapFile(argv[2]);
 		unsigned long cycles = 0;
 		if (!wxString(argv[3]).ToULong(&cycles) || cycles < 1 || cycles > 1000) {
@@ -603,8 +603,9 @@ void Application::OnEventLoopEnter(wxEventLoopBase* loop) {
 			ExitMainLoop();
 			return;
 		}
-		CallAfter([this, mapFile, cycles] {
-			const int status = BenchmarkWorkspace(FileName(mapFile), static_cast<unsigned>(cycles));
+		const wxString saveDirectory = argc == 5 ? wxString(argv[4]) : wxString {};
+		CallAfter([this, mapFile, cycles, saveDirectory] {
+			const int status = BenchmarkWorkspace(FileName(mapFile), static_cast<unsigned>(cycles), saveDirectory);
 			std::cout << "[audit] completed=" << (status == 0) << std::endl;
 			g_gui.root->Close();
 		});

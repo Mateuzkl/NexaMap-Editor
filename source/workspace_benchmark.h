@@ -9,15 +9,17 @@
 #include "items.h"
 #include "materials.h"
 #include "palette_model.h"
+#include "path_encoding.h"
 #include "workspace_session.h"
 
 #include <chrono>
 #include <iostream>
+#include <optional>
 #ifdef __WINDOWS__
 #include <psapi.h>
 #endif
 
-inline int BenchmarkWorkspace(const FileName& mapFile, unsigned cycles) {
+inline int BenchmarkWorkspace(const FileName& mapFile, unsigned cycles, const wxString& saveDirectory) {
 	using Clock = std::chrono::steady_clock;
 	const auto elapsed = [](Clock::time_point since) {
 		return std::chrono::duration<double, std::milli>(Clock::now() - since).count();
@@ -30,6 +32,15 @@ inline int BenchmarkWorkspace(const FileName& mapFile, unsigned cycles) {
 	} restore { oldLog };
 
 	try {
+		std::optional<FileName> saveFile;
+		if (!saveDirectory.empty()) {
+			const auto directory = PathEncoding::FromUtf8(saveDirectory.ToStdString(wxConvUTF8));
+			if (!directory.is_absolute() || !std::filesystem::create_directory(directory)) {
+				std::cerr << "[audit] save directory must be an absolute new directory" << std::endl;
+				return 1;
+			}
+			saveFile.emplace(wxString::FromUTF8(PathEncoding::ToUtf8(directory / "round-trip.otbm")));
+		}
 		const auto firstSession = GetActiveEditorResourceSession();
 		wxString error;
 		wxArrayString warnings;
@@ -61,6 +72,14 @@ inline int BenchmarkWorkspace(const FileName& mapFile, unsigned cycles) {
 				std::cerr << "[audit] map contained no tiles" << std::endl;
 				return 1;
 			}
+			if (cycle == 1 && saveFile) {
+				const auto saveStart = Clock::now();
+				if (!editor->saveMap(*saveFile, false)) {
+					std::cerr << "[audit] saving the copy failed" << std::endl;
+					return 1;
+				}
+				std::cout << "[audit] save_ms=" << elapsed(saveStart) << std::endl;
+			}
 			const auto closeStart = Clock::now();
 			editor.reset();
 			g_gui.DrainEditorDisposals();
@@ -78,6 +97,13 @@ inline int BenchmarkWorkspace(const FileName& mapFile, unsigned cycles) {
 			std::cout << ",gdi_handles=" << GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
 #endif
 			std::cout << std::endl;
+			if (cycle == 1 && saveFile) {
+				const auto readStart = Clock::now();
+				Editor reopened(clipboard, *saveFile, EditorClientVersionPolicy::KeepLoaded);
+				const auto savedTiles = reopened.map.getTileCount();
+				std::cout << "[audit] roundtrip_tiles=" << savedTiles << ",read_ms=" << elapsed(readStart) << std::endl;
+				if (savedTiles != tiles) return 1;
+			}
 		}
 		return 0;
 	} catch (const std::exception& failure) {
