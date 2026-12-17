@@ -38,5 +38,5 @@ validation and apply code (see [procedural-generator.md](procedural-generator.md
 5. `procedural_validate` with the brushes for each role reports missing brushes,
    protected content and the apply impact. Roles you leave out use the learned style's
    brushes.
-6. `procedural_apply` (write permission) with the `planHash` from the status. Use
+6. `procedural_apply` (write permission) with the `planHash`, `mapSessionId` and `workspaceGeneration` from the status, after a `procedural_validate` that returned `ok: true` with the same brushes. Use
    `editor_action` with `undo` to revert the whole change.

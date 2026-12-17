@@ -440,6 +440,9 @@ namespace mcp {
 
 		Json StatusJson(const std::shared_ptr<Job>& job) {
 			Json result { { "previewId", job->id }, { "progress", job->progress.load() }, { "stage", PM::GenerationStageName(job->stage.load()) } };
+			// procedural_apply needs both; the client has no other tool that names workspaceGeneration.
+			result["mapSessionId"] = job->mapSessionId;
+			result["workspaceGeneration"] = job->workspaceGeneration;
 			if (!job->done.load(std::memory_order_acquire)) {
 				result["state"] = "running";
 				return result;
