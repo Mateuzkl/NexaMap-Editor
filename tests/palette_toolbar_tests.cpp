@@ -84,17 +84,23 @@ int main() {
 		entries.back().clientId = UINT32_MAX;
 		std::vector<const TestItem*> items;
 		items.reserve(entries.size());
-		for (const auto& entry : entries) items.push_back(&entry);
+		for (const auto& entry : entries) {
+			items.push_back(&entry);
+		}
 
 		const auto started = std::chrono::steady_clock::now();
-		const auto found = PaletteModel::FilterItems(items, "4294967295",
+		const auto found = PaletteModel::FilterItems(
+			items, "4294967295",
 			[](const TestItem* entry) { return entry->getName(); },
 			[](const TestItem* entry) {
 				PaletteModel::SearchIDs ids;
 				ids.push_back(entry->id);
-				if (entry->clientId) ids.push_back(entry->clientId);
+				if (entry->clientId) {
+					ids.push_back(entry->clientId);
+				}
 				return ids;
-			});
+			}
+		);
 		check(found.size() == 1 && found.front() == &entries.back(), "wide client ID search in a 110,000-item catalog");
 		std::cout << "Sparse ID search over " << count << " entries: "
 				  << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() << " ms\n";

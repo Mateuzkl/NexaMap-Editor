@@ -493,10 +493,16 @@ bool CreatureDatabase::importXMLFromOT(const FileName& filename, wxString& error
 			if (creatureType) {
 				CreatureType* current = (*this)[creatureType->name];
 				if (current) {
+					CreatureBrush* currentBrush = current->brush;
+					const bool inOtherTileset = current->in_other_tileset;
 					*current = *creatureType;
+					current->brush = currentBrush;
+					current->in_other_tileset = inOtherTileset;
+					++revision;
 					delete creatureType;
 				} else {
 					creature_map[as_lower_str(creatureType->name)] = creatureType;
+					++revision;
 
 					Tileset* tileSet = nullptr;
 					if (creatureType->isNpc) {
@@ -520,10 +526,16 @@ bool CreatureDatabase::importXMLFromOT(const FileName& filename, wxString& error
 			CreatureType* current = (*this)[creatureType->name];
 
 			if (current) {
+				CreatureBrush* currentBrush = current->brush;
+				const bool inOtherTileset = current->in_other_tileset;
 				*current = *creatureType;
+				current->brush = currentBrush;
+				current->in_other_tileset = inOtherTileset;
+				++revision;
 				delete creatureType;
 			} else {
 				creature_map[as_lower_str(creatureType->name)] = creatureType;
+				++revision;
 
 				Tileset* tileSet = nullptr;
 				if (creatureType->isNpc) {
@@ -558,6 +570,7 @@ bool CreatureDatabase::importLuaFromOT(const FileName& filename, wxString& error
 	}
 
 	addOrUpdateLuaCreature(creature_map, creatureType, false);
+	++revision;
 	g_materials.createOtherTileset();
 	return true;
 }
@@ -683,10 +696,16 @@ static bool importLuaDirectory(
 }
 
 bool CreatureDatabase::importMonstersFromLuaDir(const wxString& directory, wxString& error, wxArrayString& warnings, const ImportProgress& progress, bool updatePalettes, ImportedCreatureList* importedList) {
+	// Updates happen in place; bump first so the palette rebuild at the end of the
+	// import sees a new revision even when the creature count is unchanged.
+	++revision;
 	return importLuaDirectory(creature_map, directory, LuaCreatureKind::Monster, error, warnings, "monsters", progress, updatePalettes, importedList);
 }
 
 bool CreatureDatabase::importNpcsFromLuaDir(const wxString& directory, wxString& error, wxArrayString& warnings, const ImportProgress& progress, bool updatePalettes, ImportedCreatureList* importedList) {
+	// Updates happen in place; bump first so the palette rebuild at the end of the
+	// import sees a new revision even when the creature count is unchanged.
+	++revision;
 	return importLuaDirectory(creature_map, directory, LuaCreatureKind::Npc, error, warnings, "NPCs", progress, updatePalettes, importedList);
 }
 

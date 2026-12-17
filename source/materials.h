@@ -47,16 +47,29 @@ public:
 	bool loadExtensions(const FileName& identifier, wxString& error, wxArrayString& warnings);
 	void createOtherTileset(const std::function<void(size_t, size_t)>& progress = {});
 	void addToTileset(const std::string& tilesetName, uint32_t itemId, TilesetCategoryType categoryType);
-	void invalidateOtherTileset() { other_tileset_valid = false; ++paletteRevision; }
-	uint64_t getPaletteRevision() const { return paletteRevision; }
+	void invalidateOtherTileset() {
+		other_tileset_valid = false;
+		bumpPaletteRevision();
+	}
+	uint64_t getPaletteRevision() const {
+		return paletteRevision;
+	}
 	void loadSmartPaletteOverrides(wxArrayString& warnings);
 	void buildSmartPalettes();
 	bool setSmartPaletteOverride(uint32_t itemId, SmartPalette::Category category, wxString& error);
 	SmartPalette::Classification classifyAsset(const ItemType& item) const;
-	bool hasSmartPalettes() const { return !smartPaletteNames.empty(); }
-	bool canEditSmartPalette() const { return !smartOverridesPath.empty(); }
-	bool hasSmartPaletteOverrides() const { return !smartOverrides.empty(); }
-	const auto& getSmartPaletteCounts() const { return smartPaletteCounts; }
+	bool hasSmartPalettes() const {
+		return !smartPaletteNames.empty();
+	}
+	bool canEditSmartPalette() const {
+		return !smartOverridesPath.empty();
+	}
+	bool hasSmartPaletteOverrides() const {
+		return !smartOverrides.empty();
+	}
+	const auto& getSmartPaletteCounts() const {
+		return smartPaletteCounts;
+	}
 
 	bool isInTileset(Item* item, const std::string& tileset) const;
 	bool isInTileset(Brush* brush, const std::string& tileset) const;
@@ -83,6 +96,10 @@ private:
 	uint64_t other_tileset_item_revision = 0;
 	uint64_t other_tileset_creature_revision = 0;
 	bool other_tileset_valid = false;
+	// Drawn from one process-wide counter, so a revision also identifies the
+	// resource session: cached palette views never mistake another session's
+	// state for their own.
+	void bumpPaletteRevision();
 	uint64_t paletteRevision = 0;
 	std::vector<std::string> smartPaletteNames;
 	std::array<size_t, SmartPalette::Count> smartPaletteCounts {};

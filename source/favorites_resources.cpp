@@ -335,24 +335,33 @@ void FavoriteResources::Popup(wxWindow* parent, Brush* brush) {
 			const uint32_t itemId = raw->getItemID();
 			const std::weak_ptr<EditorResourceSession> session = GetActiveEditorResourceSession();
 			menu.Append(id, "Set Smart Palette Category...");
-			menu.Bind(wxEVT_MENU, [parent, itemId, session](wxCommandEvent&) {
-				if (session.lock() != GetActiveEditorResourceSession()) return;
-				wxArrayString choices;
-				for (const auto category : SmartPalette::names) choices.Add(wxstr(std::string(category)));
-				wxSingleChoiceDialog dialog(parent, "Choose a category for this workspace item.", "Smart Palette", choices);
-				dialog.SetSelection(static_cast<int>(g_materials.classifyAsset(g_items[itemId]).category));
-				if (dialog.ShowModal() != wxID_OK || session.lock() != GetActiveEditorResourceSession()) return;
-				wxString error;
-				if (!g_materials.setSmartPaletteOverride(itemId, static_cast<SmartPalette::Category>(dialog.GetSelection()), error)) {
-					wxMessageBox(error, "Smart Palette", wxOK | wxICON_ERROR, parent);
-					return;
-				}
-				wxTheApp->CallAfter([session] {
-					if (session.lock() == GetActiveEditorResourceSession()) {
-						g_gui.RefreshPalettes(nullptr, false, false);
+			menu.Bind(
+				wxEVT_MENU, [parent, itemId, session](wxCommandEvent&) {
+					if (session.lock() != GetActiveEditorResourceSession()) {
+						return;
 					}
-				});
-			}, id);
+					wxArrayString choices;
+					for (const auto category : SmartPalette::names) {
+						choices.Add(wxstr(std::string(category)));
+					}
+					wxSingleChoiceDialog dialog(parent, "Choose a category for this workspace item.", "Smart Palette", choices);
+					dialog.SetSelection(static_cast<int>(g_materials.classifyAsset(g_items[itemId]).category));
+					if (dialog.ShowModal() != wxID_OK || session.lock() != GetActiveEditorResourceSession()) {
+						return;
+					}
+					wxString error;
+					if (!g_materials.setSmartPaletteOverride(itemId, static_cast<SmartPalette::Category>(dialog.GetSelection()), error)) {
+						wxMessageBox(error, "Smart Palette", wxOK | wxICON_ERROR, parent);
+						return;
+					}
+					wxTheApp->CallAfter([session] {
+						if (session.lock() == GetActiveEditorResourceSession()) {
+							g_gui.RefreshSmartPalettes();
+						}
+					});
+				},
+				id
+			);
 		}
 		parent->PopupMenu(&menu);
 	}

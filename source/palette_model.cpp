@@ -97,8 +97,7 @@ namespace PaletteModel {
 	}
 
 	bool IndexedBrushMatchesQuery(const PaletteSearchResult& entry, const std::string& queryLower) {
-		return entry.brush && (entry.normalizedName.find(queryLower) != std::string::npos
-			|| MatchesSearch({}, GetSearchableIDs(entry.brush), queryLower));
+		return entry.brush && (entry.normalizedName.find(queryLower) != std::string::npos || MatchesSearch({}, GetSearchableIDs(entry.brush), queryLower));
 	}
 
 	void SortBrushes(std::vector<Brush*>& brushes, TilesetSortKey key, TilesetSortDirection dir) {

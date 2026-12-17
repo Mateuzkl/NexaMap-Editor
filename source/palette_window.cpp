@@ -128,6 +128,17 @@ void PaletteWindow::RefreshFavorites() {
 	}
 }
 
+void PaletteWindow::RefreshSmartPalettes() {
+	if (!raw_palette || !HasCurrentResources()) {
+		return;
+	}
+	raw_palette->SyncTilesetPages(g_materials.tilesets);
+	raw_palette->InvalidateContents();
+	if (choicebook && choicebook->GetCurrentPage() == raw_palette) {
+		raw_palette->LoadCurrentContents();
+	}
+}
+
 PalettePanel* PaletteWindow::CreateTerrainPalette(wxWindow* parent, const TilesetContainer& tilesets) {
 	auto* panel = newd BrushPalettePanel(parent, tilesets, TILESET_TERRAIN);
 	panel->SetListType(wxstr(g_settings.getString(Config::PALETTE_TERRAIN_STYLE)));

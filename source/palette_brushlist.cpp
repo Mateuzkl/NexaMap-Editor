@@ -169,6 +169,51 @@ BrushPalettePanel::~BrushPalettePanel() {
 	}
 }
 
+void BrushPalettePanel::SyncTilesetPages(const TilesetContainer& tilesets) {
+	if (!choicebook) {
+		return;
+	}
+	// Pages follow the container's name order, as in the constructor.
+	size_t position = 0;
+	bool added = false;
+	for (const auto& [name, tileset] : tilesets) {
+		const TilesetCategory* tcg = tileset ? tileset->getCategory(palette_type) : nullptr;
+		const wxString label = wxstr(name);
+		if (position < choicebook->GetPageCount() && choicebook->GetPageText(position) == label) {
+			++position;
+			continue;
+		}
+		if (!tcg || tcg->size() == 0) {
+			continue;
+		}
+		bool present = false;
+		for (size_t page = 0; page < choicebook->GetPageCount(); ++page) {
+			if (choicebook->GetPageText(page) == label) {
+				present = true;
+				break;
+			}
+		}
+		if (present) {
+			continue;
+		}
+		auto* panel = newd BrushPanel(choicebook);
+		panel->AssignTileset(tcg);
+		if (m_hasSort) {
+			panel->SetSort(m_sortKey, m_sortDir);
+		}
+		panel->SetShowLabels(m_showLabels);
+		if (m_hasTileSizeOverride) {
+			panel->SetTileSize(m_tileSize);
+		}
+		choicebook->InsertPage(position++, panel, label);
+		added = true;
+	}
+	if (added) {
+		m_globalResults.clear();
+		Layout();
+	}
+}
+
 void BrushPalettePanel::InvalidateContents() {
 	if (!choicebook) {
 		return;

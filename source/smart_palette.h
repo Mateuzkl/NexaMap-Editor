@@ -9,16 +9,52 @@
 
 namespace SmartPalette {
 	enum Category : size_t {
-		Grounds, Nature, Ornamented, Walls, Borders, Mountains, Water, Stairs, Doors,
-		Windows, Roofs, Tables, Carpets, Furniture, Vegetation, Doodads, Containers,
-		Teleports, Equipment, Raw, Uncategorized, Count
+		Grounds,
+		Nature,
+		Ornamented,
+		Walls,
+		Borders,
+		Mountains,
+		Water,
+		Stairs,
+		Doors,
+		Windows,
+		Roofs,
+		Tables,
+		Carpets,
+		Furniture,
+		Vegetation,
+		Doodads,
+		Containers,
+		Teleports,
+		Equipment,
+		Raw,
+		Uncategorized,
+		Count
 	};
 
 	inline constexpr std::array<std::string_view, Count> names {
-		"Grounds", "Grounds - Nature", "Grounds - Ornamented", "Walls", "Borders",
-		"Mountains", "Water", "Stairs", "Doors", "Windows", "Roofs", "Tables",
-		"Carpets", "Furniture", "Vegetation", "Doodads", "Containers", "Teleports",
-		"Equipment", "RAW", "Uncategorized",
+		"Grounds",
+		"Grounds - Nature",
+		"Grounds - Ornamented",
+		"Walls",
+		"Borders",
+		"Mountains",
+		"Water",
+		"Stairs",
+		"Doors",
+		"Windows",
+		"Roofs",
+		"Tables",
+		"Carpets",
+		"Furniture",
+		"Vegetation",
+		"Doodads",
+		"Containers",
+		"Teleports",
+		"Equipment",
+		"RAW",
+		"Uncategorized",
 	};
 
 	struct Classification {

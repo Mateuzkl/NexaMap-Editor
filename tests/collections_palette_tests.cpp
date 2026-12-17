@@ -160,13 +160,54 @@ class CollectionsPaletteTests {
 		g_materials.buildSmartPalettes();
 		auto* raw = g_items[65536].raw_brush;
 		const auto first = g_materials.getSmartPaletteCounts();
-		check(first[SmartPalette::Raw] == 5 && first[SmartPalette::Uncategorized] == 5,
-			"Missing appearances should be available by ID and flagged for review");
+		check(first[SmartPalette::Raw] == 5 && first[SmartPalette::Uncategorized] == 5, "Missing appearances should be available by ID and flagged for review");
 		g_materials.buildSmartPalettes();
-		check(g_materials.getSmartPaletteCounts() == first && g_items[65536].raw_brush == raw,
-			"Regeneration should reuse stable brushes and avoid duplicates");
+		check(g_materials.getSmartPaletteCounts() == first && g_items[65536].raw_brush == raw, "Regeneration should reuse stable brushes and avoid duplicates");
 		check(category("Wide")->size() == 3, "Generated palettes changed a user collection");
 		std::cout << "PASS sparse palette ranges, 32-bit look IDs and repeatable palette generation\n";
+	}
+
+	static size_t othersSize() {
+		const auto found = g_materials.tilesets.find("Others");
+		if (found == g_materials.tilesets.end() || !found->second) {
+			return 0;
+		}
+		const TilesetCategory* raw = found->second->getCategory(TILESET_RAW);
+		return raw ? raw->size() : 0;
+	}
+
+	// PR #63 regressions: Smart palette generation emptied "Others", a rejected
+	// door left its item marked as a wall, fresh sessions shared revision 0 and
+	// deleted sprites stayed in the thumbnail LRU.
+	static void smartPaletteAndLoaderRegressions() {
+		Sessions sessions;
+		defineItems("Classic", false);
+		g_materials.createOtherTileset();
+		const size_t othersBefore = othersSize();
+		check(othersBefore >= 2, "Unassigned items must appear in Others");
+		g_materials.buildSmartPalettes();
+		g_materials.invalidateOtherTileset();
+		g_materials.createOtherTileset();
+		check(othersSize() == othersBefore, "Generating Smart palettes removed items from Others");
+
+		XmlFixture fixture;
+		fixture.load("<materials><brush name='rejected door wall' type='wall'><wall type='horizontal'><door id='101' type='bogus' open='true'/></wall></brush></materials>");
+		const ItemType& door = g_items[101];
+		check(!door.isWall && !door.isBrushDoor && door.brush == nullptr, "Unknown door type left the item bound to the wall brush");
+
+		Materials first;
+		Materials second;
+		check(first.getPaletteRevision() != 0 && first.getPaletteRevision() != second.getPaletteRevision(), "Fresh resource sessions must not share a palette revision");
+
+		GraphicManager& graphics = g_gui.gfx;
+		const size_t entriesBefore = graphics.getThumbnailCacheEntries();
+		const size_t bytesBefore = graphics.getThumbnailCacheBytes();
+		auto* sprite = new GameSprite();
+		graphics.touchThumbnail(sprite, 4096);
+		check(graphics.getThumbnailCacheEntries() == entriesBefore + 1, "Thumbnail was not tracked");
+		delete sprite;
+		check(graphics.getThumbnailCacheEntries() == entriesBefore && graphics.getThumbnailCacheBytes() == bytesBefore, "Deleted sprite stayed in the thumbnail cache");
+		std::cout << "PASS Others kept after Smart palettes, rejected door restored, unique palette revisions, thumbnail eviction on delete\n";
 	}
 
 	static void sessionSwitching() {
@@ -241,6 +282,7 @@ public:
 		try {
 			loaderAndRefresh();
 			sparseRangesAndSmartPalettes();
+			smartPaletteAndLoaderRegressions();
 			sessionSwitching();
 		} catch (...) {
 			g_gui.tabbook = previousTabs;
