@@ -46,7 +46,7 @@ public:
 
 	static void doTables(BaseMap* map, Tile* tile);
 
-	int getLookID() const override {
+	int64_t getLookID() const override {
 		return look_id;
 	}
 
@@ -66,7 +66,7 @@ protected:
 		TableType() :
 			chance(0), item_id(0) { }
 		int chance;
-		uint16_t item_id;
+		uint32_t item_id;
 	};
 
 	struct TableNode {
@@ -77,7 +77,7 @@ protected:
 	};
 
 	std::string name;
-	uint16_t look_id;
+	uint32_t look_id;
 	TableNode table_items[7];
 
 	static uint32_t table_types[256];

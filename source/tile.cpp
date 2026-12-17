@@ -110,8 +110,8 @@ Tile* Tile::deepCopy(BaseMap& map) {
 	return copy.release();
 }
 
-uint32_t Tile::memsize() const {
-	uint32_t mem = sizeof(*this);
+uint64_t Tile::memsize() const {
+	uint64_t mem = sizeof(*this);
 	if (ground) {
 		mem += ground->memsize();
 	}

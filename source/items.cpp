@@ -128,6 +128,7 @@ ItemDatabase::~ItemDatabase() {
 }
 
 void ItemDatabase::clear() {
+	++revision;
 	items.clear();
 	MajorVersion = 0;
 	MinorVersion = 0;
@@ -138,6 +139,7 @@ void ItemDatabase::clear() {
 
 void ItemDatabase::swap(ItemDatabase& other) noexcept {
 	items.swap(other.items);
+	std::swap(revision, other.revision);
 	std::swap(MajorVersion, other.MajorVersion);
 	std::swap(MinorVersion, other.MinorVersion);
 	std::swap(BuildNumber, other.BuildNumber);
@@ -838,6 +840,7 @@ bool ItemDatabase::loadFromOtbVer3(BinaryNode* itemNode, wxString& error, wxArra
 }
 
 bool ItemDatabase::loadFromOtb(const FileName& datafile, wxString& error, wxArrayString& warnings) {
+	++revision;
 	std::string filename = nstr((datafile.GetPath(wxPATH_GET_VOLUME | wxPATH_GET_SEPARATOR) + datafile.GetFullName()));
 	DiskNodeFileReadHandle f(filename, StringVector(1, "OTBI"));
 
@@ -1204,8 +1207,8 @@ bool ItemDatabase::loadFromGameXml(const FileName& identifier, wxString& error, 
 			}
 		} else {
 			bool xmlOk = true;
-			forEachItemType([&](ItemType& existing) {
-				if (!xmlOk || existing.id < fromId || existing.id > toId) {
+			forEachItemTypeInRange(fromId, toId, [&](ItemType& existing) {
+				if (!xmlOk) {
 					return;
 				}
 				if (!loadItemFromGameXml(itemNode, existing.id, false)) {
@@ -1221,6 +1224,7 @@ bool ItemDatabase::loadFromGameXml(const FileName& identifier, wxString& error, 
 }
 
 bool ItemDatabase::loadMetaItem(pugi::xml_node node) {
+	++revision;
 	if (const pugi::xml_attribute attribute = node.attribute("id")) {
 		uint32_t id = 0;
 		if (!parseXmlUint32(attribute, id) || id == 0 || items[id]) {

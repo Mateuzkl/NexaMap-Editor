@@ -108,6 +108,7 @@ bool Brushes::unserializeBrush(pugi::xml_node node, wxArrayString& warnings) {
 	}
 
 	Brush* brush = getBrush(brushName);
+	std::unique_ptr<Brush> newBrush;
 	if (!brush) {
 		if (!(attribute = node.attribute("type"))) {
 			warnings.push_back("Couldn't read brush type");
@@ -133,39 +134,44 @@ bool Brushes::unserializeBrush(pugi::xml_node node, wxArrayString& warnings) {
 		}
 
 		ASSERT(brush);
+		newBrush.reset(brush);
 		brush->setName(brushName);
 	}
 
 	if (!node.first_child()) {
-		brushes.insert(std::make_pair(brush->getName(), brush));
+		if (newBrush) {
+			brushes.emplace(brushName, newBrush.get());
+			newBrush.release();
+		}
 		return true;
 	}
 
 	wxArrayString subWarnings;
-	brush->load(node, subWarnings);
+	const bool loaded = brush->load(node, subWarnings);
 
 	if (!subWarnings.empty()) {
 		warnings.push_back(wxString("Errors while loading brush \"") << wxstr(brush->getName()) << "\"");
 		warnings.insert(warnings.end(), subWarnings.begin(), subWarnings.end());
 	}
 
-	if (brush->getName() == "all" || brush->getName() == "none") {
-		warnings.push_back(wxString("Using reserved brushname '") << wxstr(brush->getName()) << "'.");
-		delete brush;
+	if (!loaded) {
+		if (newBrush) {
+			g_items.forEachItemType([brush](ItemType& item) {
+				if (item.brush == brush) {
+					item.brush = nullptr;
+				}
+				if (item.doodad_brush == brush) {
+					item.doodad_brush = nullptr;
+				}
+			});
+		}
 		return false;
 	}
 
-	Brush* otherBrush = getBrush(brush->getName());
-	if (otherBrush) {
-		if (otherBrush != brush) {
-			warnings.push_back(wxString("Duplicate brush name ") << wxstr(brush->getName()) << ". Undefined behaviour may ensue.");
-		} else {
-			// Don't insert
-			return true;
-		}
+	if (newBrush) {
+		brushes.emplace(brushName, newBrush.get());
+		newBrush.release();
 	}
-
-	brushes.insert(std::make_pair(brush->getName(), brush));
 	return true;
 }
 
@@ -177,14 +183,17 @@ bool Brushes::unserializeBorder(pugi::xml_node node, wxArrayString& warnings) {
 	}
 
 	uint32_t id = attribute.as_uint();
-	if (borders[id]) {
+	if (id == 0 || borders.count(id) != 0) {
 		warnings.push_back("Border ID " + std::to_string(id) + " already exists");
 		return false;
 	}
 
-	auto* border = newd AutoBorder(id);
-	border->load(node, warnings);
-	borders[id] = border;
+	std::unique_ptr<AutoBorder> border(newd AutoBorder(id));
+	if (!border->load(node, warnings)) {
+		return false;
+	}
+	borders.emplace(id, border.get());
+	border.release();
 	return true;
 }
 
@@ -263,7 +272,7 @@ std::string FlagBrush::getName() const {
 	return "Unknown flag brush";
 }
 
-int FlagBrush::getLookID() const {
+int64_t FlagBrush::getLookID() const {
 	switch (flag) {
 		case TILESTATE_PROTECTIONZONE:
 			return EDITOR_SPRITE_PZ_TOOL;
@@ -327,7 +336,7 @@ std::string DoorBrush::getName() const {
 	}
 }
 
-int DoorBrush::getLookID() const {
+int64_t DoorBrush::getLookID() const {
 	switch (doortype) {
 		case WALL_DOOR_NORMAL:
 			return EDITOR_SPRITE_DOOR_NORMAL;
@@ -367,7 +376,7 @@ void DoorBrush::switchDoor(Item* item) {
 		return;
 	}
 
-	uint16_t oppositeVariant = 0; // give locked/unlocked variant if preferred is unavailable
+	uint32_t oppositeVariant = 0; // give locked/unlocked variant if preferred is unavailable
 	bool prefLocked = g_gui.HasDoorLocked();
 
 	for (auto iter = wb->door_items[wall_alignment].begin(); iter != wb->door_items[wall_alignment].end(); ++iter) {
@@ -411,7 +420,7 @@ bool DoorBrush::canDraw(BaseMap* map, const Position& position) const {
 
 	BorderType wall_alignment = item->getWallAlignment();
 
-	uint16_t discarded_id = 0; // The id of a discarded match
+	uint32_t discarded_id = 0; // The id of a discarded match
 	bool close_match = false;
 
 	bool open = false;
@@ -485,7 +494,7 @@ void DoorBrush::draw(BaseMap* map, Tile* tile, void* parameter) {
 
 		BorderType wall_alignment = item->getWallAlignment();
 
-		uint16_t discarded_id = 0; // The id of a discarded match
+		uint32_t discarded_id = 0; // The id of a discarded match
 		bool close_match = false;
 		bool perfect_match = false;
 
@@ -629,7 +638,7 @@ std::string OptionalBorderBrush::getName() const {
 	return "Optional Border Tool";
 }
 
-int OptionalBorderBrush::getLookID() const {
+int64_t OptionalBorderBrush::getLookID() const {
 	return EDITOR_SPRITE_OPTIONAL_BORDER_TOOL;
 }
 

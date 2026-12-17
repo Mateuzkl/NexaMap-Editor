@@ -50,7 +50,7 @@ public:
 	void draw(BaseMap* map, Tile* tile, void* parameter) override; // parameter is brush size
 	void undraw(BaseMap* map, Tile* tile) override;
 
-	int getLookID() const override; // We don't have a look, sorry!
+	int64_t getLookID() const override; // We don't have a look, sorry!
 	std::string getName() const override;
 	bool canDrag() const override {
 		return true;

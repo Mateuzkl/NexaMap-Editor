@@ -49,7 +49,7 @@ public:
 
 	// If the specified wall item is part of this wall
 	bool hasWall(Item* item);
-	::DoorType getDoorTypeFromID(uint16_t id);
+	::DoorType getDoorTypeFromID(uint32_t id);
 
 	bool canSmear() const override {
 		return false;
@@ -63,7 +63,7 @@ protected:
 
 	struct WallType {
 		int chance;
-		uint16_t id;
+		uint32_t id;
 	};
 	struct WallNode {
 		WallNode() :
@@ -72,10 +72,10 @@ protected:
 		std::vector<WallType> items;
 	};
 	// Returns a weighted-random item id from the node (0 if none).
-	static uint16_t pickWeightedWallItemId(const WallNode& wn);
+	static uint32_t pickWeightedWallItemId(const WallNode& wn);
 	struct DoorType {
 		::DoorType type;
-		uint16_t id;
+		uint32_t id;
 		bool locked;
 	};
 	WallNode wall_items[17];

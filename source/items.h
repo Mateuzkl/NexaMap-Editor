@@ -514,6 +514,24 @@ public:
 		}
 	}
 
+	template <typename Fn>
+	void forEachInRange(uint32_t first, uint32_t last, Fn&& fn) const {
+		if (first > last) {
+			return;
+		}
+		const size_t denseEnd = last < DENSE_LIMIT ? std::min(dense.size(), static_cast<size_t>(last) + 1) : dense.size();
+		for (size_t index = first; index < denseEnd; ++index) {
+			if (dense[index]) {
+				fn(*dense[index]);
+			}
+		}
+		if (last >= DENSE_LIMIT) {
+			for (auto it = sparse.lower_bound(first); it != sparse.end() && it->first <= last; ++it) {
+				fn(*it->second);
+			}
+		}
+	}
+
 private:
 	std::vector<ItemType*> dense;
 	std::map<uint32_t, ItemType*> sparse;
@@ -542,6 +560,7 @@ public:
 	uint32_t getMaxID() const {
 		return max_item_id;
 	}
+	uint64_t getRevision() const { return revision; }
 	size_t getLoadedItemCount() const {
 		return items.count();
 	}
@@ -567,6 +586,11 @@ public:
 	template <typename Fn>
 	void forEachItemType(Fn&& fn) const {
 		items.forEachConst(std::forward<Fn>(fn));
+	}
+
+	template <typename Fn>
+	void forEachItemTypeInRange(uint32_t first, uint32_t last, Fn&& fn) {
+		items.forEachInRange(first, last, std::forward<Fn>(fn));
 	}
 
 	bool loadFromOtb(const FileName& datafile, wxString& error, wxArrayString& warnings);
@@ -604,6 +628,7 @@ protected:
 	uint32_t item_count;
 
 	uint32_t max_item_id;
+	uint64_t revision = 0;
 
 	friend class GameSprite;
 	friend class Item;

@@ -33,7 +33,7 @@ public:
 	bool isEraseMode() const {
 		return eraseMode;
 	}
-	int getLookID() const override {
+	int64_t getLookID() const override {
 		return 0;
 	}
 	std::string getName() const override {

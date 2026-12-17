@@ -239,7 +239,9 @@ void GraphicManager::swap(GraphicManager& other) noexcept {
 	creature_sprite_space.swap(other.creature_sprite_space);
 	moving_creature_space.swap(other.moving_creature_space);
 	image_space.swap(other.image_space);
-	cleanup_list.swap(other.cleanup_list);
+	thumbnailRecency.swap(other.thumbnailRecency);
+	thumbnailCache.swap(other.thumbnailCache);
+	swap(thumbnailCacheBytes, other.thumbnailCacheBytes);
 	swap(dat_format, other.dat_format);
 	swap(item_count, other.item_count);
 	swap(creature_count, other.creature_count);
@@ -250,6 +252,7 @@ void GraphicManager::swap(GraphicManager& other) noexcept {
 	swap(has_frame_groups, other.has_frame_groups);
 	swap(metadata_file, other.metadata_file);
 	swap(sprites_file, other.sprites_file);
+	swap(otfi_path, other.otfi_path);
 	swap(loaded_textures, other.loaded_textures);
 	swap(lastclean, other.lastclean);
 	atlas_textures.swap(other.atlas_textures);
@@ -571,7 +574,9 @@ void GraphicManager::clear(bool clearPreloader) {
 
 	sprite_space.swap(new_sprite_space);
 	image_space.clear();
-	cleanup_list.clear();
+	thumbnailCache.clear();
+	thumbnailRecency.clear();
+	thumbnailCacheBytes = 0;
 
 	item_count = 0;
 	creature_count = 0;
@@ -603,16 +608,12 @@ void GraphicManager::clear(bool clearPreloader) {
 }
 
 void GraphicManager::cleanSoftwareSprites() {
-	for (auto iter = sprite_space.begin(); iter != sprite_space.end(); ++iter) {
-		if (iter->first >= 0) { // Don't clean internal sprites
-			iter->second->unloadDC();
-		}
+	for (GameSprite* sprite : thumbnailRecency) {
+		sprite->unloadDC();
 	}
-	for (auto iter = creature_sprite_space.begin(); iter != creature_sprite_space.end(); ++iter) {
-		if (iter->second) {
-			iter->second->unloadDC();
-		}
-	}
+	thumbnailCache.clear();
+	thumbnailRecency.clear();
+	thumbnailCacheBytes = 0;
 }
 
 Sprite* GraphicManager::getSprite(int64_t id) {
@@ -812,9 +813,11 @@ bool GraphicManager::loadOTFI(const FileName& filename, wxString& error, wxArray
 	wxString otfi_file;
 
 	otfi_found = false;
+	otfi_path = wxFileName(filename.GetFullPath(), wxString(ASSETS_NAME) + ".otfi");
 
 	if (dir.GetFirst(&otfi_file, "*.otfi", wxDIR_FILES)) {
 		wxFileName otfi(filename.GetFullPath(), otfi_file);
+		otfi_path = otfi;
 		try {
 			OTMLDocumentPtr doc = OTMLDocument::parse(otfi.GetFullPath().ToStdString());
 			if (doc && doc->size() != 0 && doc->hasChildAt("DatSpr")) {
@@ -1593,12 +1596,23 @@ bool GraphicManager::loadSpriteData(const FileName& datafile, wxString& error, w
 		return false;
 	}
 
+	const uint64_t tableEnd = headerBytes + static_cast<uint64_t>(total_pics) * sizeof(uint32_t);
+	sprite_offsets.assign(static_cast<size_t>(total_pics) + 1, 0);
+	size_t invalidOffsets = 0;
+	for (size_t spriteId = 1; spriteId < sprite_offsets.size(); ++spriteId) {
+		uint32_t offset = 0;
+		safe_get(U32, offset);
+		if (offset && (offset < tableEnd || static_cast<uint64_t>(offset) + 5 > fh.size())) {
+			++invalidOffsets;
+		} else {
+			sprite_offsets[spriteId] = offset;
+		}
+	}
+	if (invalidOffsets != 0) {
+		warnings.push_back(wxString::Format("%s: %zu sprite offsets outside the image data.", datafile.GetFullName(), invalidOffsets));
+	}
 	if (!g_settings.getInteger(Config::USE_MEMCACHED_SPRITES)) {
 		spritefile = nstr(datafile.GetFullPath());
-		sprite_offsets.assign(static_cast<size_t>(total_pics) + 1, 0);
-		for (uint32_t sprite_id = 1; sprite_id <= total_pics; ++sprite_id) {
-			safe_get(U32, sprite_offsets[sprite_id]);
-		}
 		sprite_file_handle = std::make_unique<FileReadHandle>(spritefile);
 		if (!sprite_file_handle->isOk()) {
 			error = "Failed to keep the sprite file open for progressive loading";
@@ -1611,20 +1625,22 @@ bool GraphicManager::loadSpriteData(const FileName& datafile, wxString& error, w
 		return true;
 	}
 
-	std::vector<uint32_t> sprite_indexes;
-	for (uint32_t i = 0; i < total_pics; ++i) {
-		uint32_t index;
-		safe_get(U32, index);
-		sprite_indexes.push_back(index);
-	}
-
-	// Now read individual sprites
-	int id = 1;
-	for (auto sprite_iter = sprite_indexes.begin(); sprite_iter != sprite_indexes.end(); ++sprite_iter, ++id) {
-		uint32_t index = *sprite_iter + 3;
-		fh.seek(index);
+	for (size_t id = 1; id < sprite_offsets.size(); ++id) {
+		if (!sprite_offsets[id]) {
+			continue;
+		}
+		const size_t index = static_cast<size_t>(sprite_offsets[id]) + 3;
+		if (!fh.seek(index)) {
+			error = "Could not seek to sprite image data.";
+			return false;
+		}
 		uint16_t size;
 		safe_get(U16, size);
+		if (static_cast<uint64_t>(index) + sizeof(size) + size > fh.size()) {
+			sprite_offsets[id] = 0;
+			warnings.push_back(wxString::Format("SPR: truncated image %zu.", id));
+			continue;
+		}
 
 		auto it = image_space.find(id);
 		if (it != image_space.end()) {
@@ -1697,14 +1713,24 @@ bool GraphicManager::loadSpriteDump(uint8_t*& target, uint16_t& size, int sprite
 	return false;
 }
 
-void GraphicManager::addSpriteToCleanup(GameSprite* spr) {
-	cleanup_list.push_back(spr);
-	// Clean if needed
-	if (cleanup_list.size() > std::max<uint32_t>(100, g_settings.getInteger(Config::SOFTWARE_CLEAN_THRESHOLD))) {
-		for (int i = 0; i < g_settings.getInteger(Config::SOFTWARE_CLEAN_SIZE) && static_cast<uint32_t>(i) < cleanup_list.size(); ++i) {
-			cleanup_list.front()->unloadDC();
-			cleanup_list.pop_front();
-		}
+void GraphicManager::touchThumbnail(GameSprite* sprite, size_t bytesAdded) {
+	constexpr size_t budget = 4 * 1024 * 1024;
+	auto [entry, inserted] = thumbnailCache.try_emplace(sprite, ThumbnailCacheEntry { 0, {} });
+	if (inserted) {
+		thumbnailRecency.push_front(sprite);
+		entry->second.recent = thumbnailRecency.begin();
+	} else {
+		thumbnailRecency.splice(thumbnailRecency.begin(), thumbnailRecency, entry->second.recent);
+	}
+	entry->second.bytes += bytesAdded;
+	thumbnailCacheBytes += bytesAdded;
+	while (thumbnailCacheBytes > budget && thumbnailRecency.size() > 1) {
+		GameSprite* oldest = thumbnailRecency.back();
+		auto remove = thumbnailCache.find(oldest);
+		thumbnailCacheBytes -= remove->second.bytes;
+		oldest->unloadDC();
+		thumbnailRecency.pop_back();
+		thumbnailCache.erase(remove);
 	}
 }
 
@@ -1813,8 +1839,6 @@ GameSprite::GameSprite() :
 	drawoffset_y(0),
 	ground_speed(0),
 	minimap_color(0) {
-	dc[SPRITE_SIZE_16x16] = nullptr;
-	dc[SPRITE_SIZE_32x32] = nullptr;
 }
 
 GameSprite::~GameSprite() {
@@ -1835,10 +1859,14 @@ void GameSprite::clean(int time) {
 }
 
 void GameSprite::unloadDC() {
-	delete dc[SPRITE_SIZE_16x16];
-	delete dc[SPRITE_SIZE_32x32];
-	dc[SPRITE_SIZE_16x16] = nullptr;
-	dc[SPRITE_SIZE_32x32] = nullptr;
+	thumbnails[SPRITE_SIZE_16x16] = wxNullBitmap;
+	thumbnails[SPRITE_SIZE_32x32] = wxNullBitmap;
+}
+
+bool GameSprite::hasUsableImage(const GraphicManager& graphics) const {
+	return std::any_of(spriteList.begin(), spriteList.end(), [&graphics](const NormalImage* image) {
+		return image && image->id && (image->fromAssets || graphics.hasClassicImage(image->id));
+	});
 }
 
 bool GameSprite::getVisualPreviewRGBA(std::vector<uint8_t>& pixels, int& pixelWidth, int& pixelHeight, bool& pending, bool allowAsync, const Outfit* outfit) {
@@ -2201,10 +2229,13 @@ GameSprite::SpriteTex GameSprite::getSpriteTex(int _x, int _y, int _dir, int _ad
 	return st;
 }
 
-wxMemoryDC* GameSprite::getDC(SpriteSize size) {
+const wxBitmap* GameSprite::getThumbnail(SpriteSize size) {
 	ASSERT(size == SPRITE_SIZE_16x16 || size == SPRITE_SIZE_32x32);
 
-	if (!dc[size]) {
+	if (!thumbnails[size].IsOk()) {
+		if (!width || !height || spriteList.empty()) {
+			return nullptr;
+		}
 		ASSERT(width >= 1 && height >= 1);
 
 		const int bgshade = g_settings.getInteger(Config::ICON_BACKGROUND);
@@ -2217,7 +2248,7 @@ wxMemoryDC* GameSprite::getDC(SpriteSize size) {
 			for (uint8_t w = 0; w < width; w++) {
 				for (uint8_t h = 0; h < height; h++) {
 					const uint32_t i = getIndex(w, h, l, 0, 0, 0, 0);
-					if (i >= spriteList.size()) {
+					if (i >= spriteList.size() || !spriteList[i]) {
 						continue;
 					}
 					uint8_t* data = spriteList[i]->getRGBData();
@@ -2235,16 +2266,20 @@ wxMemoryDC* GameSprite::getDC(SpriteSize size) {
 
 		// Now comes the resizing / antialiasing
 		if (size == SPRITE_SIZE_16x16 || image.GetWidth() > SPRITE_PIXELS || image.GetHeight() > SPRITE_PIXELS) {
-			int new_size = SPRITE_SIZE_16x16 ? 16 : 32;
+			int new_size = (size == SPRITE_SIZE_16x16) ? 16 : 32;
 			image.Rescale(new_size, new_size);
 		}
 
-		wxBitmap bmp(image);
-		dc[size] = newd wxMemoryDC(bmp);
-		g_gui.gfx.addSpriteToCleanup(this);
-		image.Destroy();
+		thumbnails[size] = wxBitmap(image);
+		if (!thumbnails[size].IsOk()) {
+			return nullptr;
+		}
+		const size_t rowBytes = (static_cast<size_t>(image.GetWidth()) * thumbnails[size].GetDepth() + 31) / 32 * 4;
+		g_gui.gfx.touchThumbnail(this, rowBytes * image.GetHeight());
+	} else {
+		g_gui.gfx.touchThumbnail(this, 0);
 	}
-	return dc[size];
+	return &thumbnails[size];
 }
 
 void GameSprite::DrawTo(wxDC* dc, SpriteSize sz, int start_x, int start_y, int width, int height) {
@@ -2260,12 +2295,13 @@ void GameSprite::DrawTo(wxDC* dc, SpriteSize sz, int start_x, int start_y, int w
 	if (width > height && height > 0 && width >= height * 2) {
 		width = height;
 	}
-	wxDC* sdc = getDC(sz);
-	if (sdc) {
+	if (const auto* thumbnail = getThumbnail(sz)) {
 		if (width == src_dim && height == src_dim) {
-			dc->Blit(start_x, start_y, width, height, sdc, 0, 0, wxCOPY, true);
+			dc->DrawBitmap(*thumbnail, start_x, start_y, true);
 		} else {
-			dc->StretchBlit(start_x, start_y, width, height, sdc, 0, 0, src_dim, src_dim, wxCOPY, true);
+			wxMemoryDC source;
+			source.SelectObjectAsSource(*thumbnail);
+			dc->StretchBlit(start_x, start_y, width, height, &source, 0, 0, src_dim, src_dim, wxCOPY, true);
 		}
 	} else {
 		const wxBrush& b = dc->GetBrush();

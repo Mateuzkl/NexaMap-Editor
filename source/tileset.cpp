@@ -171,7 +171,7 @@ void TilesetCategory::loadBrush(pugi::xml_node node, wxArrayString& warnings) {
 
 	std::string brushName = node.attribute("after").as_string();
 	if ((attribute = node.attribute("afteritem"))) {
-		const ItemType& it = g_items[xmlAttributeAsUint16(attribute)];
+		const ItemType& it = g_items[xmlAttributeAsUint32(attribute)];
 		if (it.id != 0) {
 			brushName = it.raw_brush ? it.raw_brush->getName() : std::string();
 		}
@@ -204,26 +204,17 @@ void TilesetCategory::loadBrush(pugi::xml_node node, wxArrayString& warnings) {
 			warnings.push_back("Brush \"" + wxString(attribute.as_string(), wxConvUTF8) + "\" doesn't exist.");
 		}
 	} else if (nodeName == "item") {
-		uint16_t fromId = 0, toId = 0;
-		if (!(attribute = node.attribute("id"))) {
-			if (!(attribute = node.attribute("fromid"))) {
-				warnings.push_back("Couldn't read raw ids.");
-			}
-			toId = xmlAttributeAsUint16(node.attribute("toid"));
+		const auto single = node.attribute("id");
+		const uint32_t fromId = xmlAttributeAsUint32(single ? single : node.attribute("fromid"));
+		const auto end = node.attribute("toid");
+		const uint32_t toId = single || !end ? fromId : xmlAttributeAsUint32(end);
+		if (fromId == 0 || toId < fromId) {
+			warnings.push_back("Tileset '" + wxstr(tileset.name) + "': invalid item ID or range.");
+			return;
 		}
 
-		fromId = xmlAttributeAsUint16(attribute);
-		toId = std::max<uint16_t>(fromId, toId);
-
 		std::vector<Brush*> tempBrushVector;
-		for (uint16_t id = fromId; id <= toId; ++id) {
-			ItemType& it = g_items[id];
-			if (it.id == 0) {
-				warnings.push_back(wxString::Format("Tileset: %s, Brush: %s, Previous %d, From: %d, To: %d", wxstr(tileset.name), wxstr(brushName), tileset.previousId, fromId, toId));
-				warnings.push_back("Unknown item id #" + std::to_string(id) + ".");
-				continue;
-			}
-
+		g_items.forEachItemTypeInRange(fromId, toId, [&](ItemType& it) {
 			RAWBrush* brush;
 			if (it.raw_brush) {
 				brush = it.raw_brush;
@@ -249,8 +240,11 @@ void TilesetCategory::loadBrush(pugi::xml_node node, wxArrayString& warnings) {
 
 			brush->flagAsVisible();
 			tempBrushVector.push_back(brush);
-
-			tileset.previousId = id;
+		});
+		const uint64_t expected = static_cast<uint64_t>(toId) - fromId + 1;
+		if (tempBrushVector.size() < expected) {
+			warnings.push_back(wxString::Format("Tileset '%s': item range %u-%u has %llu unknown ID(s).",
+				wxstr(tileset.name), fromId, toId, static_cast<unsigned long long>(expected - tempBrushVector.size())));
 		}
 
 		auto insertPosition = brushlist.end();

@@ -39,9 +39,9 @@ RAWBrush::~RAWBrush() {
 	////
 }
 
-int RAWBrush::getLookID() const {
+int64_t RAWBrush::getLookID() const {
 	if (itemtype) {
-		return static_cast<int>(itemtype->clientID);
+		return itemtype->clientID;
 	}
 	return 0;
 }

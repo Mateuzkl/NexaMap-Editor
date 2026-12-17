@@ -37,7 +37,7 @@ std::string EraserBrush::getName() const {
 	return "Eraser";
 }
 
-int EraserBrush::getLookID() const {
+int64_t EraserBrush::getLookID() const {
 	return EDITOR_SPRITE_ERASER;
 }
 

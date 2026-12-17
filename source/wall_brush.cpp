@@ -39,10 +39,10 @@ bool WallBrush::parseWallItems(pugi::xml_node childNode, uint32_t alignment, wxA
 	for (pugi::xml_node subChildNode = childNode.first_child(); subChildNode; subChildNode = subChildNode.next_sibling()) {
 		const std::string& subChildName = as_lower_str(subChildNode.name());
 		if (subChildName == "item") {
-			uint16_t id = xmlAttributeAsUint16(subChildNode.attribute("id"));
+			uint32_t id = xmlAttributeAsUint32(subChildNode.attribute("id"));
 			if (id == 0) {
 				warnings.push_back("Could not read id tag of item node\n");
-				break;
+				continue;
 			}
 
 			ItemType& it = g_items[id];
@@ -54,6 +54,10 @@ bool WallBrush::parseWallItems(pugi::xml_node childNode, uint32_t alignment, wxA
 				continue;
 			}
 
+			if (it.isGroundTile()) {
+				warnings.push_back("Ground item " + std::to_string(id) + " cannot be used as a wall.");
+				continue;
+			}
 			it.isWall = true;
 			it.brush = this;
 			it.border_alignment = ::BorderType(alignment);
@@ -66,10 +70,10 @@ bool WallBrush::parseWallItems(pugi::xml_node childNode, uint32_t alignment, wxA
 
 			wall_items[alignment].items.push_back(wt);
 		} else if (subChildName == "door") {
-			uint16_t id = xmlAttributeAsUint16(subChildNode.attribute("id"));
+			uint32_t id = xmlAttributeAsUint32(subChildNode.attribute("id"));
 			if (id == 0) {
 				warnings.push_back("Could not read id tag of door node\n");
-				break;
+				continue;
 			}
 
 			const std::string& type = subChildNode.attribute("type").as_string();
@@ -86,7 +90,7 @@ bool WallBrush::parseWallItems(pugi::xml_node childNode, uint32_t alignment, wxA
 				isOpen = true;
 				if (type != "window" && type != "any window" && type != "hatch window") {
 					warnings.push_back("Could not read open tag of door node\n");
-					break;
+					continue;
 				}
 			}
 
@@ -108,6 +112,10 @@ bool WallBrush::parseWallItems(pugi::xml_node childNode, uint32_t alignment, wxA
 				continue;
 			}
 
+			if (it.isGroundTile()) {
+				warnings.push_back("Ground item " + std::to_string(id) + " cannot be used as a wall opening.");
+				continue;
+			}
 			it.isWall = true;
 			it.brush = this;
 			it.isBrushDoor = true;
@@ -184,11 +192,11 @@ bool WallBrush::parseWallItems(pugi::xml_node childNode, uint32_t alignment, wxA
 bool WallBrush::load(pugi::xml_node node, wxArrayString& warnings) {
 	pugi::xml_attribute attribute;
 	if ((attribute = node.attribute("lookid"))) {
-		look_id = xmlAttributeAsUint16(attribute);
+		look_id = xmlAttributeAsUint32(attribute);
 	}
 
 	if ((attribute = node.attribute("server_lookid"))) {
-		look_id = g_items[xmlAttributeAsUint16(attribute)].clientID;
+		look_id = g_items[xmlAttributeAsUint32(attribute)].clientID;
 	}
 
 	for (pugi::xml_node childNode = node.first_child(); childNode; childNode = childNode.next_sibling()) {
@@ -293,7 +301,7 @@ void WallBrush::draw(BaseMap* map, Tile* tile, void* parameter) {
 				if (wb == this) {
 					// Ok, shift alignment
 					BorderType alignment = item->getWallAlignment();
-					uint16_t id = 0;
+					uint32_t id = 0;
 					WallBrush* try_brush = this;
 					while (true) {
 						if (id != 0) {
@@ -340,7 +348,7 @@ void WallBrush::draw(BaseMap* map, Tile* tile, void* parameter) {
 	tile->cleanWalls(this);
 
 	// Just find a valid item and place it, the bordering algorithm will change it to the proper shape.
-	uint16_t id = 0;
+	uint32_t id = 0;
 	WallBrush* try_brush = this;
 
 	while (true) {
@@ -399,7 +407,7 @@ bool hasMatchingWallBrushAtTile(BaseMap* map, WallBrush* wall_brush, uint32_t x,
 	return false;
 }
 
-uint16_t WallBrush::pickWeightedWallItemId(const WallNode& wn) {
+uint32_t WallBrush::pickWeightedWallItemId(const WallNode& wn) {
 	int chance = random(1, wn.total_chance);
 	for (auto iter = wn.items.begin(); iter != wn.items.end(); ++iter) {
 		if (chance <= iter->chance) {
@@ -514,7 +522,7 @@ void WallBrush::doWalls(BaseMap* map, Tile* tile) {
 							continue;
 						}
 						// Not the same alignment, create newd item with correct alignment
-						uint16_t id = 0;
+						uint32_t id = 0;
 						WallNode& wn = brush->wall_items[int(bt)];
 						if (wn.total_chance <= 0) {
 							if (wn.items.size() == 0) {
@@ -540,7 +548,7 @@ void WallBrush::doWalls(BaseMap* map, Tile* tile) {
 				}
 			} else {
 				// Randomize a newd wall of the proper alignment
-				uint16_t id = 0;
+				uint32_t id = 0;
 				WallBrush* try_brush = wall_brush;
 
 				while (true) {
@@ -602,7 +610,7 @@ void WallBrush::doWalls(BaseMap* map, Tile* tile) {
 					WallBrush* brush = wall_decoration->getWallBrush();
 					if (brush && brush->isWallDecoration()) {
 						// We know we have changed alignment, so no need to check for it again.
-						uint16_t id = 0;
+						uint32_t id = 0;
 						WallNode& wn = brush->wall_items[int(bt)];
 						if (wn.total_chance <= 0) {
 							if (wn.items.size() == 0) {
@@ -662,7 +670,7 @@ bool WallBrush::hasWall(Item* item) {
 	return false;
 }
 
-::DoorType WallBrush::getDoorTypeFromID(uint16_t id) {
+::DoorType WallBrush::getDoorTypeFromID(uint32_t id) {
 	for (int index = 0; index < 16; ++index) {
 		for (std::vector<DoorType>::const_iterator iter = door_items[index].begin(); iter != door_items[index].end(); ++iter) {
 			if (iter->id == id) {
@@ -719,7 +727,7 @@ void WallDecorationBrush::draw(BaseMap* map, Tile* tile, void* parameter) {
 			if (item->isBrushDoor()) {
 				// If it's a door
 				::DoorType doortype = brush->getDoorTypeFromID(item->getID());
-				uint16_t discarded_id = 0;
+				uint32_t discarded_id = 0;
 				bool close_match = false;
 				bool open = item->isOpen();
 

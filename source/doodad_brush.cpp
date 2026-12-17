@@ -174,11 +174,11 @@ bool DoodadBrush::loadAlternative(pugi::xml_node node, wxArrayString& warnings, 
 bool DoodadBrush::load(pugi::xml_node node, wxArrayString& warnings) {
 	pugi::xml_attribute attribute;
 	if ((attribute = node.attribute("lookid"))) {
-		look_id = xmlAttributeAsUint16(attribute);
+		look_id = xmlAttributeAsUint32(attribute);
 	}
 
 	if ((attribute = node.attribute("server_lookid"))) {
-		look_id = g_items[xmlAttributeAsUint16(attribute)].clientID;
+		look_id = g_items[xmlAttributeAsUint32(attribute)].clientID;
 	}
 
 	if ((attribute = node.attribute("on_blocking"))) {
@@ -240,7 +240,7 @@ bool DoodadBrush::load(pugi::xml_node node, wxArrayString& warnings) {
 	return true;
 }
 
-bool DoodadBrush::AlternativeBlock::ownsItem(uint16_t id) const {
+bool DoodadBrush::AlternativeBlock::ownsItem(uint32_t id) const {
 	if (std::any_of(single_items.begin(), single_items.end(), [id](const auto& s) { return s.item->getID() == id; })) {
 		return true;
 	}
@@ -264,7 +264,7 @@ bool DoodadBrush::ownsItem(const Item* item) const {
 	if (item->getDoodadBrush() == this) {
 		return true;
 	}
-	const uint16_t id = item->getID();
+	const uint32_t id = item->getID();
 
 	return std::any_of(alternatives.begin(), alternatives.end(), [id](const auto* alt) { return alt->ownsItem(id); });
 }

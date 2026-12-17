@@ -221,8 +221,8 @@ void Change::clear() {
 	data = nullptr;
 }
 
-uint32_t Change::memsize() const {
-	uint32_t mem = sizeof(*this);
+uint64_t Change::memsize() const {
+	uint64_t mem = sizeof(*this);
 	switch (type) {
 		case CHANGE_TILE:
 			ASSERT(data);
@@ -532,42 +532,10 @@ Action::~Action() {
 	}
 }
 
-size_t Action::approx_memsize() const {
-	uint32_t mem = sizeof(*this);
-	mem += changes.size() * (sizeof(Change) + sizeof(Tile) + sizeof(Item) + 6 /* approx overhead*/);
-	return mem;
-}
-
-size_t Action::memsize() const {
-	uint32_t mem = sizeof(*this);
-	mem += sizeof(Change*) * 3 * changes.size();
-	auto it = changes.begin();
-	while (it != changes.end()) {
-		Change* c = *it;
-		switch (c->type) {
-			case CHANGE_TILE: {
-				ASSERT(c->data);
-				mem += reinterpret_cast<Tile*>(c->data)->memsize();
-				break;
-			}
-
-			case CHANGE_ZONE_REGISTRY:
-			case CHANGE_RENAME_ZONE:
-			case CHANGE_HOUSE_REGISTRY:
-			case CHANGE_MOVE_HOUSE_EXIT:
-			case CHANGE_MOVE_WAYPOINT:
-			case CHANGE_HOUSE_UPDATE:
-			case CHANGE_TOWN_REGISTRY:
-			case CHANGE_TOWN_UPDATE:
-			case CHANGE_WAYPOINT_REGISTRY:
-			case CHANGE_WAYPOINT_UPDATE:
-				mem += c->memsize();
-				break;
-
-			default:
-				break;
-		}
-		++it;
+uint64_t Action::memsize() const {
+	uint64_t mem = sizeof(*this) + static_cast<uint64_t>(changes.capacity()) * sizeof(Change*);
+	for (const Change* change : changes) {
+		mem += change->memsize();
 	}
 	return mem;
 }
@@ -906,25 +874,19 @@ BatchAction::~BatchAction() {
 	}
 }
 
-size_t BatchAction::memsize(bool recalc) const {
+uint64_t BatchAction::memsize(bool recalc) const {
 	// Expensive operation, only evaluate once (won't change anyways)
 	if (!recalc && memory_size > 0) {
 		return memory_size;
 	}
 
-	uint32_t mem = sizeof(*this);
-	mem += sizeof(Action*) * 3 * batch.size();
+	uint64_t mem = sizeof(*this) + static_cast<uint64_t>(batch.capacity()) * sizeof(Action*);
 
 	for (Action* action : batch) {
-#ifdef __USE_EXACT_MEMSIZE__
 		mem += action->memsize();
-#else
-		// Less exact but MUCH faster
-		mem += action->approx_memsize();
-#endif
 	}
 
-	const_cast<BatchAction*>(this)->memory_size = mem;
+	memory_size = mem;
 	return mem;
 }
 
@@ -1214,7 +1176,11 @@ void ActionQueue::addBatch(BatchAction* batch, int stacking_delay) {
 	}
 
 	const uint64_t configured_undo_memory = static_cast<uint64_t>(std::max(0, g_settings.getInteger(Config::UNDO_MEM_SIZE))) * 1024ULL * 1024ULL;
-	const size_t max_undo_memory = static_cast<size_t>(std::min<uint64_t>(configured_undo_memory, std::numeric_limits<size_t>::max()));
+	constexpr uint64_t minimumAdaptiveBudget = 32ULL * 1024 * 1024;
+	const auto freeMemory = wxGetFreeMemory().GetValue();
+	const uint64_t max_undo_memory = freeMemory > 0
+		? std::min(configured_undo_memory, std::max(minimumAdaptiveBudget, static_cast<uint64_t>(freeMemory) / 8))
+		: configured_undo_memory;
 	while (memory_size > max_undo_memory && !actions.empty()) {
 		memory_size -= actions.front()->memsize();
 		delete actions.front();
@@ -1253,9 +1219,11 @@ bool ActionQueue::undo() {
 	}
 	if (current > 0) {
 		BatchAction* batch = actions[current - 1];
+		const uint64_t previousBytes = batch->memsize();
 		if (!batch->undo()) {
 			return false;
 		}
+		memory_size = memory_size - previousBytes + batch->memsize(true);
 		--current;
 		if (editor.map.doChange()) {
 			g_gui.UpdateTitle();
@@ -1271,9 +1239,11 @@ bool ActionQueue::redo() {
 	}
 	if (current < actions.size()) {
 		BatchAction* batch = actions[current];
+		const uint64_t previousBytes = batch->memsize();
 		if (!batch->redo()) {
 			return false;
 		}
+		memory_size = memory_size - previousBytes + batch->memsize(true);
 		++current;
 		if (editor.map.doChange()) {
 			g_gui.UpdateTitle();

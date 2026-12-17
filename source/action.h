@@ -93,7 +93,7 @@ public:
 	}
 
 	// Get memory footprint
-	uint32_t memsize() const;
+	uint64_t memsize() const;
 
 	friend class Action;
 	friend class BatchAction;
@@ -132,8 +132,7 @@ public:
 	}
 
 	// Get memory footprint
-	size_t approx_memsize() const;
-	size_t memsize() const;
+	uint64_t memsize() const;
 	size_t size() const {
 		return changes.size();
 	}
@@ -182,7 +181,7 @@ public:
 	}
 
 	// Get memory footprint
-	size_t memsize(bool resize = false) const;
+	uint64_t memsize(bool resize = false) const;
 	size_t size() const {
 		return batch.size();
 	}
@@ -209,7 +208,7 @@ protected:
 
 	Editor& editor;
 	int timestamp;
-	uint32_t memory_size;
+	mutable uint64_t memory_size;
 	ActionIdentifier type;
 	ActionVector batch;
 	MultiplayerSession* multiplayerGroup = nullptr;
@@ -243,10 +242,11 @@ public:
 	bool canRedo();
 	ActionIdentifier getUndoType() const;
 	ActionIdentifier getRedoType() const;
+	uint64_t getHistoryBytes() const { return memory_size; }
 
 protected:
 	size_t current;
-	size_t memory_size;
+	uint64_t memory_size;
 	Editor& editor;
 	ActionList actions;
 };

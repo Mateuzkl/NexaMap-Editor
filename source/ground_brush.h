@@ -98,11 +98,11 @@ protected: // Members
 	struct SpecificCaseBlock {
 		SpecificCaseBlock() :
 			match_group(0), group_match_alignment(BORDER_NONE), to_replace_id(0), with_id(0), delete_all(false), keepBorder(false) { }
-		std::vector<uint16_t> items_to_match;
+		std::vector<uint32_t> items_to_match;
 		uint32_t match_group;
 		BorderType group_match_alignment;
-		uint16_t to_replace_id;
-		uint16_t with_id;
+		uint32_t to_replace_id;
+		uint32_t with_id;
 		bool delete_all;
 		bool keepBorder;
 	};
@@ -118,7 +118,7 @@ protected: // Members
 
 	struct ItemChanceBlock {
 		int chance;
-		uint16_t id;
+		uint32_t id;
 	};
 
 	struct BorderCluster {

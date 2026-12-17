@@ -83,7 +83,7 @@ void ReplaceLibraryPanel::Reload() {
 		if (!brush || !visited.insert(brush).second || brush->isRaw() || brush->isEraser()) {
 			continue;
 		}
-		const int lookClientId = brush->getLookID();
+		const int64_t lookClientId = brush->getLookID();
 		if (lookClientId <= 0 || lookClientId > std::numeric_limits<uint16_t>::max()) {
 			continue;
 		}
