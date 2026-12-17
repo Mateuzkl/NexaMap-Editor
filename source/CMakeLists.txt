@@ -158,6 +158,7 @@ ${CMAKE_CURRENT_LIST_DIR}/position.h
 ${CMAKE_CURRENT_LIST_DIR}/positionctrl.h
 	${CMAKE_CURRENT_LIST_DIR}/procedural_map_generator.h
 	${CMAKE_CURRENT_LIST_DIR}/procedural_map_apply.h
+	${CMAKE_CURRENT_LIST_DIR}/materials_learning.h
 	${CMAKE_CURRENT_LIST_DIR}/procedural/nexamap_procedural_bridge.h
 	${CMAKE_CURRENT_LIST_DIR}/procedural_map_generator_window.h
 ${CMAKE_CURRENT_LIST_DIR}/preferences.h
@@ -253,6 +254,7 @@ ${CMAKE_CURRENT_LIST_DIR}/browse_tile_window.cpp
 ${CMAKE_CURRENT_LIST_DIR}/positionctrl.cpp
 	${CMAKE_CURRENT_LIST_DIR}/procedural_map_generator.cpp
 	${CMAKE_CURRENT_LIST_DIR}/procedural_map_apply.cpp
+	${CMAKE_CURRENT_LIST_DIR}/materials_learning.cpp
 	${CMAKE_CURRENT_LIST_DIR}/procedural_map_generator_window.cpp
 ${CMAKE_CURRENT_LIST_DIR}/carpet_brush.cpp
 ${CMAKE_CURRENT_LIST_DIR}/client_assets.cpp

@@ -14,6 +14,25 @@ The native procedural generator already provides a prompt-like workflow without 
 
 Apply is one undoable editor transaction and keeps protected gameplay content out of the generated mask.
 
+## Ground brushes for custom workspaces
+
+A custom catalog, such as one with item IDs above 65535 or an extended classic client, loads no standard materials. The generator then paints RAW items, and nothing draws borders. To give such a workspace ground brushes and autoborders learned from its own map, run:
+
+```
+"NexaMap Editor.exe" --learn-materials <map.otbm> <workspace>\nexamap.materials.xml
+```
+
+The command loads the configured workspace and reads every floor of the map without changing it. It then writes one materials file:
+
+- Grounds are grouped by item name. A name with at least 50 tiles becomes a ground brush.
+- Border items are the items the client marks with the clip flag.
+- For each pair of grounds, the side that carries the border on the map becomes its owner. A pair with borders on both sides is skipped.
+- A border piece is kept only when at least 3 clean observations and 60% of its edge agree. A border needs at least 4 pieces.
+- Drawing order follows the borders: each owner draws above its target.
+
+The output lists every rule with its vote count, and the rules it refused with the reason. Restart NexaMap or reload the workspace to load the file. To return the workspace to RAW items, delete the file.
+
+
 ## Generate through an AI agent
 
 Open **Tools > MCP Server**, enable the endpoint, turn on **Allow write operations**, and use **Copy Codex Command** or **Copy JSON Config**. Write the natural-language request in the connected AI client's chat—not in the MCP log.

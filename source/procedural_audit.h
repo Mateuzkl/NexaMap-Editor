@@ -19,6 +19,7 @@
 #include "gui.h"
 #include "items.h"
 #include "map.h"
+#include "materials_learning.h"
 #include "path_encoding.h"
 #include "procedural/nexamap_procedural_bridge.h"
 #include "procedural_map_apply.h"
@@ -28,6 +29,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <initializer_list>
 #include <iostream>
 #include <memory>
@@ -534,6 +536,51 @@ namespace ProceduralAudit {
 		return failures == 0 ? 0 : 1;
 	} catch (const std::exception& exception) {
 		std::cerr << "[procedural] failure=" << exception.what() << std::endl;
+		return 1;
+	}
+
+	// Learns ground brushes and borders from the map of the loaded workspace and
+	// writes them as a materials file (see materials_learning.h).
+	inline int LearnMaterials(const FileName& mapFile, const wxString& outFile) try {
+		wxString error;
+		wxArrayString warnings;
+		if (!g_gui.LoadWorkspace(error, warnings)) {
+			std::cerr << "[materials] workspace_error=" << error.ToStdString(wxConvUTF8) << std::endl;
+			return 1;
+		}
+		size_t groundBrushes = 0;
+		for (const auto& [name, brush] : g_brushes.getMap()) {
+			groundBrushes += brush && brush->isGround() ? 1 : 0;
+		}
+		std::cout << "[materials] loaded_ground_brushes=" << groundBrushes << " workspace_warnings=" << warnings.size() << std::endl;
+		for (const auto& warning : warnings) {
+			std::cout << "[materials] warning " << warning.ToStdString(wxConvUTF8) << std::endl;
+		}
+		CopyBuffer clipboard;
+		auto editor = std::make_unique<Editor>(clipboard, mapFile, EditorClientVersionPolicy::KeepLoadedWorkspace);
+		const auto start = Clock::now();
+		MaterialsLearning::Result result;
+		std::string learnError;
+		if (!MaterialsLearning::Learn(editor->map, {}, result, learnError)) {
+			std::cerr << "[materials] error=" << learnError << std::endl;
+			return 1;
+		}
+		std::cout << "[materials] tiles=" << result.tilesScanned << " families=" << result.families << " brushes=" << result.brushes << " borders=" << result.borders << " ms=" << Ms(start) << std::endl;
+		for (const auto& rule : result.rules) {
+			std::cout << "[materials] rule '" << rule.owner << "' over '" << rule.target << "' border=" << rule.borderId << " pieces=" << rule.pieces << " votes=" << rule.observations << std::endl;
+		}
+		for (const auto& note : result.notes) {
+			std::cout << "[materials] note " << note << std::endl;
+		}
+		std::ofstream out(PathEncoding::FromUtf8(outFile.ToStdString(wxConvUTF8)), std::ios::binary | std::ios::trunc);
+		out << result.xml;
+		if (!out) {
+			std::cerr << "[materials] could not write the output file" << std::endl;
+			return 1;
+		}
+		return 0;
+	} catch (const std::exception& exception) {
+		std::cerr << "[materials] exception=" << exception.what() << std::endl;
 		return 1;
 	}
 

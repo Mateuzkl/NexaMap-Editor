@@ -596,6 +596,18 @@ void Application::OnEventLoopEnter(wxEventLoopBase* loop) {
 	}
 	m_startup = false;
 
+	if (argc == 4 && argv[1] == "--learn-materials") {
+		const wxString mapFile(argv[2]);
+		const wxString outFile(argv[3]);
+		CallAfter([this, mapFile, outFile] {
+			const int status = ProceduralAudit::LearnMaterials(FileName(mapFile), outFile);
+			std::cout << "[materials] completed=" << (status == 0) << std::endl;
+			m_audit_exit_code = status == 0 ? 0 : 1;
+			g_gui.root->Close();
+		});
+		return;
+	}
+
 	if (argc == 4 && argv[1] == "--procedural-audit") {
 		const wxString mapFile(argv[2]);
 		const wxString outDirectory(argv[3]);
