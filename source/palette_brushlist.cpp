@@ -173,9 +173,26 @@ void BrushPalettePanel::SyncTilesetPages(const TilesetContainer& tilesets) {
 	if (!choicebook) {
 		return;
 	}
+	wxEventBlocker block(choicebook);
+	auto* selectedPage = choicebook->GetCurrentPage();
+	bool changed = false;
+	for (size_t page = choicebook->GetPageCount(); page > 0;) {
+		--page;
+		const auto match = tilesets.find(nstr(choicebook->GetPageText(page)));
+		const Tileset* tileset = match != tilesets.end() ? match->second : nullptr;
+		const auto* category = tileset ? tileset->getCategory(palette_type) : nullptr;
+		if (!category || category->size() == 0) {
+			auto* removedPage = choicebook->GetPage(page);
+			remembered_brushes.erase(removedPage);
+			if (selectedPage == removedPage) {
+				selectedPage = nullptr;
+			}
+			choicebook->DeletePage(page);
+			changed = true;
+		}
+	}
 	// Pages follow the container's name order, as in the constructor.
 	size_t position = 0;
-	bool added = false;
 	for (const auto& [name, tileset] : tilesets) {
 		const TilesetCategory* tcg = tileset ? tileset->getCategory(palette_type) : nullptr;
 		const wxString label = wxstr(name);
@@ -209,12 +226,19 @@ void BrushPalettePanel::SyncTilesetPages(const TilesetContainer& tilesets) {
 			panel->SetTileSize(m_tileSize);
 		}
 		choicebook->InsertPage(position++, panel, label);
-		added = true;
+		changed = true;
 	}
-	if (added) {
+	if (changed) {
+		if (selectedPage) {
+			choicebook->ChangeSelection(choicebook->FindPage(selectedPage));
+		}
 		m_globalResults.clear();
 		Layout();
 	}
+}
+
+bool BrushPalettePanel::HasTilesets() const {
+	return choicebook && choicebook->GetPageCount() != 0;
 }
 
 void BrushPalettePanel::InvalidateContents() {
