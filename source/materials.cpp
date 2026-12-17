@@ -36,6 +36,7 @@
 #include "item_id_mapping.h"
 #include "workspace_session.h"
 #include "path_encoding.h"
+#include "smart_override_lock.h"
 
 #include <limits>
 
@@ -75,50 +76,6 @@ namespace {
 		}
 		return true;
 	}
-
-	// Serialises writers of one override file across editor tabs and processes.
-	// The lock file is created exclusively; a lock left by a crashed process is
-	// taken over once it is older than any save could last.
-	class SmartOverrideFileLock {
-	public:
-		explicit SmartOverrideFileLock(const std::filesystem::path& target) :
-			path(target.string() + ".lock") {
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-			while (true) {
-				wxFile file;
-				if (file.Create(wxstr(PathEncoding::ToUtf8(path)), false)) {
-					locked = true;
-					return;
-				}
-				std::error_code error;
-				const auto written = std::filesystem::last_write_time(path, error);
-				if (!error && std::filesystem::file_time_type::clock::now() - written > std::chrono::seconds(30)) {
-					std::filesystem::remove(path, error);
-					continue;
-				}
-				if (std::chrono::steady_clock::now() >= deadline) {
-					return;
-				}
-				wxMilliSleep(20);
-			}
-		}
-		~SmartOverrideFileLock() {
-			if (locked) {
-				std::error_code error;
-				std::filesystem::remove(path, error);
-			}
-		}
-		SmartOverrideFileLock(const SmartOverrideFileLock&) = delete;
-		SmartOverrideFileLock& operator=(const SmartOverrideFileLock&) = delete;
-
-		bool isLocked() const {
-			return locked;
-		}
-
-	private:
-		std::filesystem::path path;
-		bool locked = false;
-	};
 
 	struct MaterialIdTranslationStats {
 		uint64_t translated = 0;

@@ -133,6 +133,7 @@ ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_window.h
 ${CMAKE_CURRENT_LIST_DIR}/viewport_metrics.h
 ${CMAKE_CURRENT_LIST_DIR}/materials_workbench_window.h
 ${CMAKE_CURRENT_LIST_DIR}/materials.h
+${CMAKE_CURRENT_LIST_DIR}/smart_override_lock.h
 ${CMAKE_CURRENT_LIST_DIR}/minimap_window.h
 ${CMAKE_CURRENT_LIST_DIR}/minimap_canvas.h
 ${CMAKE_CURRENT_LIST_DIR}/minimap_style.h

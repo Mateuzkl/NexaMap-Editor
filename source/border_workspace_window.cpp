@@ -600,7 +600,7 @@ bool BorderWorkspaceWindow::OpenItems(const std::vector<ItemCount>& items) {
 	if (choices.empty()) {
 		wxString message;
 		if (totalItems == 1 && items.size() == 1) {
-			message = wxString::Format("Item ID %d was not found in any loaded border set.", items.front().itemId);
+			message = wxString::Format("Item ID %u was not found in any loaded border set.", items.front().itemId);
 		} else {
 			message = "None of the selected item IDs were found in the loaded border sets.";
 		}
@@ -635,7 +635,7 @@ bool BorderWorkspaceWindow::OpenItems(const std::vector<ItemCount>& items) {
 			labels.Add(label);
 		}
 		const wxString prompt = totalItems == 1
-			? wxString::Format("Item ID %d is used by multiple border slots. Select which border to edit.", items.front().itemId)
+			? wxString::Format("Item ID %u is used by multiple border slots. Select which border to edit.", items.front().itemId)
 			: wxString("The selection matches multiple border sets. The strongest match is listed first.");
 		wxSingleChoiceDialog dialog(this, prompt, "Select Border Set", labels);
 		dialog.SetSelection(0);

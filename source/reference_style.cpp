@@ -295,9 +295,14 @@ ReferenceStyleSnapshot ReferenceStyleAnalyzer::Capture(
 	ReferenceGameplaySummary& gameplay = snapshot.gameplay;
 	std::set<uint32_t> houseIds;
 	std::set<unsigned int> zoneIds;
-	std::unordered_map<uint32_t, std::pair<std::string, std::string>> observedBrushes;
+	// Keyed by the full 32-bit item ID plus its category: packing both into 32
+	// bits dropped the high byte of the ID and let wide IDs collide.
+	const auto observedBrushKey = [](uint32_t itemId, QuickReplaceCategory category) {
+		return (static_cast<uint64_t>(itemId) << 8) | static_cast<uint8_t>(category);
+	};
+	std::unordered_map<uint64_t, std::pair<std::string, std::string>> observedBrushes;
 	const auto recordBrush = [&](const Tile& tile, const Item& item, QuickReplaceCategory category) {
-		const uint32_t key = (static_cast<uint32_t>(item.getID()) << 8) | static_cast<uint8_t>(category);
+		const uint64_t key = observedBrushKey(item.getID(), category);
 		observedBrushes.try_emplace(key, BrushNameFromItem(tile, item), BrushKindFromItem(tile, item));
 	};
 
@@ -471,7 +476,7 @@ ReferenceStyleSnapshot ReferenceStyleAnalyzer::Capture(
 				usage.clientId = type.clientID;
 			}
 
-			const uint32_t key = (static_cast<uint32_t>(candidate.mapItemId) << 8) | static_cast<uint8_t>(candidate.category);
+			const uint64_t key = observedBrushKey(candidate.mapItemId, candidate.category);
 			if (const auto it = observedBrushes.find(key); it != observedBrushes.end()) {
 				usage.brush = it->second.first;
 				usage.brushKind = it->second.second;

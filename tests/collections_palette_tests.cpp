@@ -10,10 +10,15 @@
 #include "palette_window.h"
 #include "palette_brushlist.h"
 #include "raw_brush.h"
+#include "smart_override_lock.h"
 #include "theme.h"
 #include <wx/file.h>
 #include <wx/weakref.h>
 #include <iostream>
+#include <fstream>
+#ifdef __WINDOWS__
+	#include <wx/msw/wrapwin.h>
+#endif
 
 class CollectionsPaletteTests {
 	static void check(bool value, const char* message) {
@@ -210,6 +215,57 @@ class CollectionsPaletteTests {
 		std::cout << "PASS Others kept after Smart palettes, rejected door restored, unique palette revisions, thumbnail eviction on delete\n";
 	}
 
+	// A stale override lock that cannot be deleted used to spin forever on the
+	// GUI thread because the stale-lock branch skipped the deadline check.
+	static void overrideLockIsBounded() {
+		using namespace std::chrono;
+		const std::filesystem::path target = std::filesystem::temp_directory_path() / ("nexamap-lock-test-" + std::to_string(wxGetProcessId()) + ".json");
+		const std::filesystem::path lockPath = target.string() + ".lock";
+		std::error_code ignored;
+		std::filesystem::remove(lockPath, ignored);
+		const auto age = [&] {
+			std::ofstream(lockPath) << "held";
+			std::filesystem::last_write_time(lockPath, std::filesystem::file_time_type::clock::now() - minutes(10));
+		};
+		{
+			SmartOverrideFileLock lock(target);
+			check(lock.isLocked() && std::filesystem::exists(lockPath), "Free override lock was not acquired");
+		}
+		check(!std::filesystem::exists(lockPath), "Released override lock left its file behind");
+
+		age();
+		{
+			SmartOverrideFileLock lock(target, milliseconds(500), seconds(1));
+			check(lock.isLocked(), "Removable stale override lock was not taken over");
+		}
+
+		std::ofstream(lockPath) << "fresh";
+		{
+			const auto started = steady_clock::now();
+			SmartOverrideFileLock lock(target, milliseconds(300), seconds(30));
+			check(!lock.isLocked() && steady_clock::now() - started < seconds(3) && std::filesystem::exists(lockPath), "A fresh lock held by another writer must time out, not be stolen");
+		}
+#ifdef __WINDOWS__
+		age();
+		{
+			// No FILE_SHARE_DELETE: removing the stale lock fails while this is open.
+			HANDLE holder = CreateFileW(lockPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+			check(holder != INVALID_HANDLE_VALUE, "Cannot hold the stale lock open");
+			const auto started = steady_clock::now();
+			bool locked = true;
+			{
+				SmartOverrideFileLock lock(target, milliseconds(300), seconds(1));
+				locked = lock.isLocked();
+			}
+			const auto waited = steady_clock::now() - started;
+			CloseHandle(holder);
+			check(!locked && waited < seconds(3), "An undeletable stale lock must time out instead of spinning");
+		}
+#endif
+		std::filesystem::remove(lockPath, ignored);
+		std::cout << "PASS override lock: acquire/release, stale takeover, fresh lock and undeletable stale lock time out\n";
+	}
+
 	static void sessionSwitching() {
 		Sessions sessions;
 		auto classic = GetActiveEditorResourceSession();
@@ -283,6 +339,7 @@ public:
 			loaderAndRefresh();
 			sparseRangesAndSmartPalettes();
 			smartPaletteAndLoaderRegressions();
+			overrideLockIsBounded();
 			sessionSwitching();
 		} catch (...) {
 			g_gui.tabbook = previousTabs;
