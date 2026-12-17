@@ -33,6 +33,7 @@ The NexaMap MCP server is local and opt-in. It treats every client as potentiall
 - This covers tools that change no map data but change editor state: `reference_capture`, `reference_clear`, `target_capture`, `target_clear`, `region_copy` and `generator_open`.
 - Every mutating call must pass the current `mapSessionId` from `map_info`, so a write cannot land on another tab. `map_new` and `map_open` are exempt because they act on no existing map, and `reference_clear` and `target_clear` because they only clear stored captures.
 - `brush_apply` accepts ground, wall, carpet, table, doodad and raw brushes. Other kinds need parameters this path does not supply. Use `spawn_manage`, `house_manage` and the other entity tools instead.
+- `procedural_generate`, `procedural_learn_style` and the other `procedural_*` preview tools change neither the map nor the editor state, so they work without write permission. They run off the GUI thread and keep at most one plan. `procedural_apply` is a write: it needs the preview's `planHash`, the current `mapSessionId` and `workspaceGeneration`, and revalidates protected content and brushes. It asks the user before replacing existing grounds or objects, and records one `ACTION_MCP` undo step.
 
 ## Confirmation in the NexaMap window
 

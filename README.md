@@ -148,6 +148,8 @@ Bug reports and focused pull requests are welcome.
 
 Developed by [Mateuzkl](https://github.com/Mateuzkl), [Skyyzyy](https://github.com/Skyyzyy), and [SoyFabi](https://github.com/soyfabi), with help from the OpenTibia mapping and development community.
 
+The Surface engine of the Procedural Map Generator is the terrain core of [rme-procedural-generator](https://github.com/Sorky96/rme-procedural-generator) by [Sorky96](https://github.com/Sorky96) (GPL-3.0-or-later); see [docs/procedural/CREDITS.md](docs/procedural/CREDITS.md).
+
 ## License
 
 See [`LICENSE.rtf`](LICENSE.rtf) for the terms that apply to this repository and its distributions.
