@@ -242,7 +242,9 @@ public:
 	bool canRedo();
 	ActionIdentifier getUndoType() const;
 	ActionIdentifier getRedoType() const;
-	uint64_t getHistoryBytes() const { return memory_size; }
+	uint64_t getHistoryBytes() const {
+		return memory_size;
+	}
 
 protected:
 	size_t current;

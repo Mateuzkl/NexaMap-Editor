@@ -243,8 +243,7 @@ void TilesetCategory::loadBrush(pugi::xml_node node, wxArrayString& warnings) {
 		});
 		const uint64_t expected = static_cast<uint64_t>(toId) - fromId + 1;
 		if (tempBrushVector.size() < expected) {
-			warnings.push_back(wxString::Format("Tileset '%s': item range %u-%u has %llu unknown ID(s).",
-				wxstr(tileset.name), fromId, toId, static_cast<unsigned long long>(expected - tempBrushVector.size())));
+			warnings.push_back(wxString::Format("Tileset '%s': item range %u-%u has %llu unknown ID(s).", wxstr(tileset.name), fromId, toId, static_cast<unsigned long long>(expected - tempBrushVector.size())));
 		}
 
 		auto insertPosition = brushlist.end();

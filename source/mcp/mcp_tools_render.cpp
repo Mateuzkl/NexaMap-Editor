@@ -67,13 +67,17 @@ namespace mcp {
 					return StructuredResult(OnGui([](const EditorContext&) {
 						auto* view = g_gui.GetCurrentMapTab();
 						const auto* drawer = view && view->GetCanvas() ? view->GetCanvas()->GetDrawer() : nullptr;
-						if (!drawer) throw Error("there is no active map view");
+						if (!drawer) {
+							throw Error("there is no active map view");
+						}
 						const auto& batch = drawer->getRenderer()->getFrameStats();
 						return Json {
 							{ "frameIntervalMs", drawer->getFrameIntervalMs() },
 							{ "lastSceneCpuMs", drawer->getSceneCpuMs() },
-							{ "drawCalls", batch.drawCalls }, { "textureBindings", batch.textureBindings },
-							{ "quads", batch.quads }, { "bufferUploadBytes", batch.streamBytes },
+							{ "drawCalls", batch.drawCalls },
+							{ "textureBindings", batch.textureBindings },
+							{ "quads", batch.quads },
+							{ "bufferUploadBytes", batch.streamBytes },
 							{ "geometryCacheBytes", drawer->getGeometryCacheBytes() },
 							{ "renderCacheBufferBytes", drawer->getRenderCacheBytes() },
 						};

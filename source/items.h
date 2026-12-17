@@ -560,7 +560,9 @@ public:
 	uint32_t getMaxID() const {
 		return max_item_id;
 	}
-	uint64_t getRevision() const { return revision; }
+	uint64_t getRevision() const {
+		return revision;
+	}
 	size_t getLoadedItemCount() const {
 		return items.count();
 	}

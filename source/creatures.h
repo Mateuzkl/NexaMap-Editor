@@ -77,7 +77,9 @@ public:
 	void applyWorkspaceCreature(std::unique_ptr<CreatureType> creatureType, bool standard = true);
 
 	bool hasMissing() const;
-	uint64_t getRevision() const { return revision; }
+	uint64_t getRevision() const {
+		return revision;
+	}
 	size_t size() const {
 		return creature_map.size();
 	}
