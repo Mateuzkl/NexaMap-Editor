@@ -2,6 +2,8 @@
 #define RME_PROCEDURAL_MAP_GENERATOR_WINDOW_H_
 
 #include "procedural_map_generator.h"
+#include "procedural_map_apply.h"
+#include "procedural/nexamap_procedural_bridge.h"
 
 #include <array>
 #include <atomic>
@@ -9,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <tuple>
 #include <vector>
@@ -82,6 +85,15 @@ private:
 	bool ValidateMaterials(std::vector<ProceduralMap::ValidationIssue>& issues) const;
 	bool ConfirmDestructiveApply() const;
 	bool ApplyPlan(wxString& error);
+	ProceduralMap::ProceduralBrushes CurrentBrushes() const;
+	void OnEngineChanged(wxCommandEvent& event);
+	void OnLearnStyle(wxCommandEvent& event);
+	void OnForgetLearnedStyle(wxCommandEvent& event);
+	void OnLearnTimer(wxTimerEvent& event);
+	void StopLearning();
+	void SelectLearnedBrushes();
+	void UpdateLearnedText();
+	void InvalidatePreview(const wxString& reason);
 	Brush* SelectedBrush(const wxChoice* choice) const;
 	GroundBrush* SelectedGround(ProceduralMap::MaterialRole role) const;
 	WallBrush* SelectedWall() const;
@@ -100,6 +112,10 @@ private:
 
 	wxNotebook* notebook = nullptr;
 	wxChoice* presetChoice = nullptr;
+	wxChoice* engineChoice = nullptr;
+	wxButton* learnButton = nullptr;
+	wxButton* forgetLearnedButton = nullptr;
+	wxStaticText* learnedText = nullptr;
 	wxTextCtrl* seedText = nullptr;
 	wxTextCtrl* briefText = nullptr;
 	wxStaticText* interpretedText = nullptr;
@@ -134,6 +150,9 @@ private:
 	std::array<wxChoice*, static_cast<size_t>(ProceduralMap::MaterialRole::Count)> groundChoices {};
 	wxChoice* wallChoice = nullptr;
 	wxChoice* doodadChoice = nullptr;
+	wxChoice* treeChoice = nullptr;
+	wxChoice* bushChoice = nullptr;
+	wxChoice* stoneChoice = nullptr;
 	wxChoice* transitionChoice = nullptr;
 	ProceduralPreviewPanel* previewPanel = nullptr;
 	wxChoice* previewFloorChoice = nullptr;
@@ -159,6 +178,14 @@ private:
 	std::jthread worker;
 	std::unique_ptr<wxTimer> workerTimer;
 	std::unique_ptr<wxTimer> brushTimer;
+	std::unique_ptr<wxTimer> learnTimer;
+	std::jthread learnWorker;
+	std::mutex learnMutex;
+	std::atomic<bool> learnDone { false };
+	std::optional<ProceduralMap::LearnedStyle> pendingLearned;
+	std::string learnError;
+	std::optional<ProceduralMap::LearnedStyle> learnedStyle;
+	wxString learnedSource;
 	std::atomic<bool> workerDone { false };
 	std::atomic<int> workerProgress { 0 };
 	std::atomic<ProceduralMap::GenerationStage> workerStage { ProceduralMap::GenerationStage::ReadingSelection };

@@ -38,6 +38,7 @@
 // The server only needs these to exist; the real tools require the wx editor.
 namespace mcp {
 	void RegisterOrientationTools() { }
+	void RegisterProceduralTools() { }
 	void RegisterMapTools() { }
 	void RegisterBrushTools() { }
 	void RegisterEditTools() { }

@@ -124,6 +124,7 @@ ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_entities.h
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_import_export.h
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_map.h
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_orientation.h
+${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_procedural.h
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_reference.h
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_render.h
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_region.h
@@ -156,6 +157,8 @@ ${CMAKE_CURRENT_LIST_DIR}/pngfiles.h
 ${CMAKE_CURRENT_LIST_DIR}/position.h
 ${CMAKE_CURRENT_LIST_DIR}/positionctrl.h
 	${CMAKE_CURRENT_LIST_DIR}/procedural_map_generator.h
+	${CMAKE_CURRENT_LIST_DIR}/procedural_map_apply.h
+	${CMAKE_CURRENT_LIST_DIR}/procedural/nexamap_procedural_bridge.h
 	${CMAKE_CURRENT_LIST_DIR}/procedural_map_generator_window.h
 ${CMAKE_CURRENT_LIST_DIR}/preferences.h
 ${CMAKE_CURRENT_LIST_DIR}/process_com.h
@@ -249,6 +252,7 @@ ${CMAKE_CURRENT_LIST_DIR}/brush_tables.cpp
 ${CMAKE_CURRENT_LIST_DIR}/browse_tile_window.cpp
 ${CMAKE_CURRENT_LIST_DIR}/positionctrl.cpp
 	${CMAKE_CURRENT_LIST_DIR}/procedural_map_generator.cpp
+	${CMAKE_CURRENT_LIST_DIR}/procedural_map_apply.cpp
 	${CMAKE_CURRENT_LIST_DIR}/procedural_map_generator_window.cpp
 ${CMAKE_CURRENT_LIST_DIR}/carpet_brush.cpp
 ${CMAKE_CURRENT_LIST_DIR}/client_assets.cpp
@@ -283,6 +287,7 @@ ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_entities.cpp
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_import_export.cpp
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_map.cpp
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_orientation.cpp
+${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_procedural.cpp
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_reference.cpp
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_render.cpp
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_region.cpp
@@ -496,6 +501,7 @@ ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_entities.cpp
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_import_export.cpp
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_map.cpp
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_orientation.cpp
+${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_procedural.cpp
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_reference.cpp
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_render.cpp
 ${CMAKE_CURRENT_LIST_DIR}/mcp/mcp_tools_region.cpp

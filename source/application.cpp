@@ -29,6 +29,7 @@
 #include "client_assets.h"
 #include "workspace_session.h"
 #include "workspace_benchmark.h"
+#include "procedural_audit.h"
 #include "mcp/mcp_window.h"
 
 #include "materials.h"
@@ -594,6 +595,18 @@ void Application::OnEventLoopEnter(wxEventLoopBase* loop) {
 		return;
 	}
 	m_startup = false;
+
+	if (argc == 4 && argv[1] == "--procedural-audit") {
+		const wxString mapFile(argv[2]);
+		const wxString outDirectory(argv[3]);
+		CallAfter([this, mapFile, outDirectory] {
+			const int status = ProceduralAudit::Run(FileName(mapFile), outDirectory);
+			std::cout << "[procedural] completed=" << (status == 0) << std::endl;
+			m_audit_exit_code = status == 0 ? 0 : 1;
+			g_gui.root->Close();
+		});
+		return;
+	}
 
 	if ((argc == 4 || argc == 5) && argv[1] == "--benchmark-workspace") {
 		const wxString mapFile(argv[2]);

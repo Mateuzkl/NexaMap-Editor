@@ -2,6 +2,9 @@
 
 #include "procedural_map_generator_window.h"
 
+#include "procedural_map_apply.h"
+#include "procedural/nexamap_procedural_bridge.h"
+
 #include "action.h"
 #include "brush.h"
 #include "common.h"
@@ -30,6 +33,11 @@
 #include <wx/spinctrl.h>
 #include <wx/statline.h>
 #include <wx/timer.h>
+
+using ProceduralMap::ApplyImpactSummary;
+using ProceduralMap::ComputeApplyImpact;
+using ProceduralMap::IsProtectedTile;
+using ProceduralMap::ProtectionSummary;
 
 namespace {
 
@@ -89,237 +97,10 @@ namespace {
 		choice->SetSelection(0);
 	}
 
-	uint64_t MixApplyHash(uint64_t value) noexcept {
-		value += 0x9E3779B97F4A7C15ULL;
-		value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9ULL;
-		value = (value ^ (value >> 27)) * 0x94D049BB133111EBULL;
-		return value ^ (value >> 31);
-	}
-
-	uint64_t PositionKey(int x, int y, int z) noexcept {
-		return (static_cast<uint64_t>(static_cast<uint16_t>(x)) << 24) | (static_cast<uint64_t>(static_cast<uint16_t>(y)) << 8) | static_cast<uint8_t>(z);
-	}
-
 	bool RequestsEquivalent(const ProceduralMap::GenerationRequest& lhs, const ProceduralMap::GenerationRequest& rhs) {
 		const auto& a = lhs.parameters;
 		const auto& b = rhs.parameters;
-		return lhs.minX == rhs.minX && lhs.minY == rhs.minY && lhs.minZ == rhs.minZ && lhs.maxX == rhs.maxX && lhs.maxY == rhs.maxY && lhs.maxZ == rhs.maxZ && lhs.allowedCells == rhs.allowedCells && lhs.protectedCells == rhs.protectedCells && lhs.seed == rhs.seed && lhs.preset == rhs.preset && lhs.replacementMode == rhs.replacementMode && lhs.edgeBlending == rhs.edgeBlending && a.noiseScale == b.noiseScale && a.octaves == b.octaves && a.persistence == b.persistence && a.lacunarity == b.lacunarity && a.waterLevel == b.waterLevel && a.irregularity == b.irregularity && a.smoothingPasses == b.smoothingPasses && a.decorationDensity == b.decorationDensity && a.pathWidth == b.pathWidth && a.roomCount == b.roomCount && a.roomMinSize == b.roomMinSize && a.roomMaxSize == b.roomMaxSize && a.loops == b.loops && a.secondaryRoadSpacing == b.secondaryRoadSpacing && a.edgeMargin == b.edgeMargin && a.autoFixConnectivity == b.autoFixConnectivity;
-	}
-
-	struct ProtectionSummary {
-		size_t tiles = 0;
-		size_t houses = 0;
-		size_t doors = 0;
-		size_t teleports = 0;
-		size_t depots = 0;
-		size_t spawns = 0;
-		size_t creatures = 0;
-		size_t waypointsOrTowns = 0;
-		size_t uniqueOrActionItems = 0;
-		size_t customizedItems = 0;
-		size_t containers = 0;
-		size_t zonesOrFlags = 0;
-	};
-
-	void InspectProtectedItem(const Item* item, bool& protectedTile, ProtectionSummary* summary) {
-		if (!item) {
-			return;
-		}
-		if (dynamic_cast<const Teleport*>(item)) {
-			protectedTile = true;
-			if (summary) {
-				++summary->teleports;
-			}
-		}
-		if (dynamic_cast<const Depot*>(item)) {
-			protectedTile = true;
-			if (summary) {
-				++summary->depots;
-			}
-		}
-		if (item->isDoor()) {
-			protectedTile = true;
-			if (summary) {
-				++summary->doors;
-			}
-		}
-		if (item->getUniqueID() != 0 || item->getActionID() != 0) {
-			protectedTile = true;
-			if (summary) {
-				++summary->uniqueOrActionItems;
-			}
-		}
-		if (item->isComplex()) {
-			protectedTile = true;
-			if (summary) {
-				++summary->customizedItems;
-			}
-		}
-		if (const auto* container = dynamic_cast<const Container*>(item); container && container->getItemCount() != 0) {
-			protectedTile = true;
-			if (summary) {
-				++summary->containers;
-			}
-		}
-	}
-
-	bool IsProtectedTile(const Tile* tile, ProtectionSummary* summary = nullptr) {
-		if (!tile) {
-			return false;
-		}
-		bool protectedTile = false;
-		if (tile->isHouseTile() || tile->isHouseExit()) {
-			protectedTile = true;
-			if (summary) {
-				++summary->houses;
-			}
-		}
-		if (tile->spawn || (tile->getLocation() && tile->getLocation()->getSpawnCount() != 0)) {
-			protectedTile = true;
-			if (summary) {
-				++summary->spawns;
-			}
-		}
-		if (tile->creature) {
-			protectedTile = true;
-			if (summary) {
-				++summary->creatures;
-			}
-		}
-		if (tile->getLocation() && (tile->getLocation()->getWaypointCount() != 0 || tile->getLocation()->getTownCount() != 0)) {
-			protectedTile = true;
-			if (summary) {
-				++summary->waypointsOrTowns;
-			}
-		}
-		if (tile->getMapFlags() != 0 || tile->hasZone()) {
-			protectedTile = true;
-			if (summary) {
-				++summary->zonesOrFlags;
-			}
-		}
-		InspectProtectedItem(tile->ground, protectedTile, summary);
-		for (const auto* item : tile->items) {
-			InspectProtectedItem(item, protectedTile, summary);
-		}
-		if (protectedTile && summary) {
-			++summary->tiles;
-		}
-		return protectedTile;
-	}
-
-	bool IsProtectedItem(const Item* item) {
-		bool protectedItem = false;
-		InspectProtectedItem(item, protectedItem, nullptr);
-		return protectedItem;
-	}
-
-	bool UsesSmartLayerReplacement(ProceduralMap::ReplacementMode mode) noexcept {
-		return mode == ProceduralMap::ReplacementMode::ReplaceTerrainAndBorders || mode == ProceduralMap::ReplacementMode::BlendWithExisting;
-	}
-
-	bool RequiresClearSurface(const ProceduralMap::GeneratedCell& cell) noexcept {
-		constexpr uint16_t clearFeatures = ProceduralMap::FeatureWall | ProceduralMap::FeatureDecoration | ProceduralMap::FeatureTransition | ProceduralMap::FeaturePointOfInterest;
-		return !cell.walkable || cell.material == ProceduralMap::MaterialRole::Path || cell.material == ProceduralMap::MaterialRole::Water || cell.material == ProceduralMap::MaterialRole::Rock || (cell.features & clearFeatures) != 0;
-	}
-
-	bool ShouldRemoveExistingItem(const Item* item, const ProceduralMap::GeneratedCell& cell, ProceduralMap::ReplacementMode mode) {
-		if (!item || IsProtectedItem(item)) {
-			return false;
-		}
-		if (mode == ProceduralMap::ReplacementMode::ReplaceEverything) {
-			return true;
-		}
-		if (!UsesSmartLayerReplacement(mode)) {
-			return false;
-		}
-		// Borders and walls are generated layers and must never survive a new
-		// terrain topology. Other unprotected objects are removed only where the
-		// plan needs a clear path, liquid/rock, wall, transition, POI or doodad.
-		return item->isBorder() || item->isWall() || item->isBlocking() || RequiresClearSurface(cell);
-	}
-
-	bool IsApplyEligible(const ProceduralMap::GenerationPlan& plan, const ProceduralMap::GeneratedCell& cell, const Tile* tile) {
-		if (cell.material == ProceduralMap::MaterialRole::None || IsProtectedTile(tile)) {
-			return false;
-		}
-		if (plan.request.replacementMode == ProceduralMap::ReplacementMode::EmptyTilesOnly && tile && !tile->empty()) {
-			return false;
-		}
-		if (plan.request.replacementMode == ProceduralMap::ReplacementMode::BlendWithExisting) {
-			const uint64_t roll = MixApplyHash(plan.request.seed ^ PositionKey(cell.x, cell.y, cell.z)) % 255U;
-			if (roll >= cell.blendWeight) {
-				return false;
-			}
-		}
-		return true;
-	}
-
-	struct ApplyImpactSummary {
-		size_t eligibleTiles = 0;
-		size_t skippedProtectedTiles = 0;
-		size_t skippedByPolicyTiles = 0;
-		size_t groundsReplaced = 0;
-		size_t bordersRemoved = 0;
-		size_t wallsRemoved = 0;
-		size_t objectsRemoved = 0;
-		size_t blockingObjectsRemoved = 0;
-		size_t objectsPreserved = 0;
-	};
-
-	ApplyImpactSummary ComputeApplyImpact(Editor& editor, const ProceduralMap::GenerationPlan& plan) {
-		ApplyImpactSummary impact;
-		impact.skippedProtectedTiles = plan.statistics.protectedTiles;
-		for (const auto& cell : plan.cells) {
-			if (cell.material == ProceduralMap::MaterialRole::None) {
-				continue;
-			}
-			const Tile* tile = editor.map.getTile(cell.x, cell.y, cell.z);
-			if (!IsApplyEligible(plan, cell, tile)) {
-				if (IsProtectedTile(tile)) {
-					++impact.skippedProtectedTiles;
-				} else {
-					++impact.skippedByPolicyTiles;
-				}
-				continue;
-			}
-			++impact.eligibleTiles;
-			if (!tile) {
-				continue;
-			}
-			if (tile->ground) {
-				++impact.groundsReplaced;
-			}
-			for (const Item* item : tile->items) {
-				if (!ShouldRemoveExistingItem(item, cell, plan.request.replacementMode)) {
-					++impact.objectsPreserved;
-					continue;
-				}
-				if (item->isBorder()) {
-					++impact.bordersRemoved;
-				} else if (item->isWall()) {
-					++impact.wallsRemoved;
-				} else {
-					++impact.objectsRemoved;
-				}
-				if (item->isBlocking()) {
-					++impact.blockingObjectsRemoved;
-				}
-			}
-		}
-		return impact;
-	}
-
-	void RemoveConflictingItems(Tile& tile, const ProceduralMap::GeneratedCell& cell, ProceduralMap::ReplacementMode mode) {
-		for (auto iterator = tile.items.begin(); iterator != tile.items.end();) {
-			Item* item = *iterator;
-			if (ShouldRemoveExistingItem(item, cell, mode)) {
-				delete item;
-				iterator = tile.items.erase(iterator);
-			} else {
-				++iterator;
-			}
-		}
+		return lhs.minX == rhs.minX && lhs.minY == rhs.minY && lhs.minZ == rhs.minZ && lhs.maxX == rhs.maxX && lhs.maxY == rhs.maxY && lhs.maxZ == rhs.maxZ && lhs.allowedCells == rhs.allowedCells && lhs.protectedCells == rhs.protectedCells && lhs.seed == rhs.seed && lhs.preset == rhs.preset && lhs.replacementMode == rhs.replacementMode && lhs.edgeBlending == rhs.edgeBlending && a.noiseScale == b.noiseScale && a.octaves == b.octaves && a.persistence == b.persistence && a.lacunarity == b.lacunarity && a.waterLevel == b.waterLevel && a.irregularity == b.irregularity && a.smoothingPasses == b.smoothingPasses && a.decorationDensity == b.decorationDensity && a.pathWidth == b.pathWidth && a.roomCount == b.roomCount && a.roomMinSize == b.roomMinSize && a.roomMaxSize == b.roomMaxSize && a.loops == b.loops && a.secondaryRoadSpacing == b.secondaryRoadSpacing && a.edgeMargin == b.edgeMargin && a.autoFixConnectivity == b.autoFixConnectivity && lhs.engine == rhs.engine && lhs.surface == rhs.surface;
 	}
 
 	wxString JoinWords(const std::vector<std::string>& words) {
@@ -476,7 +257,7 @@ private:
 
 ProceduralGeneratorDialog::ProceduralGeneratorDialog(wxWindow* parent, Editor& editor, int currentFloor, const std::string& initialBrief, int initialWidth, int initialHeight) :
 	wxDialog(parent, wxID_ANY, "Procedural Map Generator", wxDefaultPosition, wxSize(1120, 780), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
-	editor(editor), launchFloor(std::clamp(currentFloor, 0, 15)), workerTimer(std::make_unique<wxTimer>(this)), brushTimer(std::make_unique<wxTimer>(this)) {
+	editor(editor), launchFloor(std::clamp(currentFloor, 0, 15)), workerTimer(std::make_unique<wxTimer>(this)), brushTimer(std::make_unique<wxTimer>(this)), learnTimer(std::make_unique<wxTimer>(this)) {
 	if (editor.selection.size() > ProceduralMap::MaximumPlanCells) {
 		throw std::length_error("The selected area exceeds the procedural generator memory safety limit.");
 	}
@@ -517,6 +298,7 @@ ProceduralGeneratorDialog::ProceduralGeneratorDialog(wxWindow* parent, Editor& e
 	UpdateAreaSummary();
 	Bind(wxEVT_TIMER, &ProceduralGeneratorDialog::OnWorkerTimer, this, workerTimer->GetId());
 	Bind(wxEVT_TIMER, &ProceduralGeneratorDialog::OnBrushTimer, this, brushTimer->GetId());
+	Bind(wxEVT_TIMER, &ProceduralGeneratorDialog::OnLearnTimer, this, learnTimer->GetId());
 	Bind(wxEVT_CLOSE_WINDOW, &ProceduralGeneratorDialog::OnClose, this);
 	CentreOnParent();
 	// Defer the active-client brush catalog until ShowModal has entered its event
@@ -529,6 +311,7 @@ ProceduralGeneratorDialog::~ProceduralGeneratorDialog() {
 	if (brushTimer) {
 		brushTimer->Stop();
 	}
+	StopLearning();
 	StopWorker();
 }
 
@@ -594,6 +377,14 @@ void ProceduralGeneratorDialog::BuildPresetPage(wxNotebook* parentNotebook) {
 	}
 	presetChoice->SetSelection(0);
 	grid->Add(presetChoice, 1, wxEXPAND);
+	grid->Add(new wxStaticText(page, wxID_ANY, "Engine:"), 0, wxALIGN_CENTER_VERTICAL);
+	engineChoice = new wxChoice(page, wxID_ANY);
+	for (int engine = 0; engine < static_cast<int>(ProceduralMap::Engine::Count); ++engine) {
+		engineChoice->Append(wxString::FromUTF8(ProceduralMap::EngineName(static_cast<ProceduralMap::Engine>(engine))));
+	}
+	engineChoice->SetSelection(0);
+	engineChoice->SetToolTip("Classic: NexaMap planners (all presets, multi-floor caves and dungeons). Surface: terrain core of rme-procedural-generator by Sorky96 (natural terrain, rivers, lakes, shores, paths, buildings and ruins, learned styles).");
+	grid->Add(engineChoice, 1, wxEXPAND);
 	grid->Add(new wxStaticText(page, wxID_ANY, "Seed:"), 0, wxALIGN_CENTER_VERTICAL);
 	auto* seedRow = new wxBoxSizer(wxHORIZONTAL);
 	seedText = new wxTextCtrl(page, wxID_ANY, "1");
@@ -602,6 +393,20 @@ void ProceduralGeneratorDialog::BuildPresetPage(wxNotebook* parentNotebook) {
 	seedRow->Add(randomize);
 	grid->Add(seedRow, 1, wxEXPAND);
 	root->Add(grid, 0, wxEXPAND | wxALL, 12);
+	auto* learnBox = new wxStaticBoxSizer(wxVERTICAL, page, "Style learning (Surface engine)");
+	auto* learnRow = new wxBoxSizer(wxHORIZONTAL);
+	learnButton = new wxButton(page, wxID_ANY, "Learn Style from Area...");
+	learnButton->SetToolTip("Learns terrain proportions, neighbour patterns, patch scales and vegetation rates from the area set on the Area tab (one floor 0-7, up to 512 x 512). No tile is copied.");
+	forgetLearnedButton = new wxButton(page, wxID_ANY, "Forget Learned Style");
+	forgetLearnedButton->Enable(false);
+	learnButton->Enable(false);
+	learnRow->Add(learnButton, 0, wxRIGHT, 6);
+	learnRow->Add(forgetLearnedButton, 0);
+	learnBox->Add(learnRow, 0, wxALL, 6);
+	learnedText = new wxStaticText(page, wxID_ANY, "No learned style. The Surface engine uses the preset's settings.");
+	learnedText->Wrap(760);
+	learnBox->Add(learnedText, 0, wxEXPAND | wxALL, 6);
+	root->Add(learnBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
 	root->Add(new wxStaticText(page, wxID_ANY, "Generation Brief (supported terms are interpreted locally and deterministically):"), 0, wxLEFT | wxRIGHT | wxTOP, 12);
 	briefText = new wxTextCtrl(page, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(-1, 90), wxTE_MULTILINE);
 	root->Add(briefText, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 12);
@@ -621,6 +426,9 @@ void ProceduralGeneratorDialog::BuildPresetPage(wxNotebook* parentNotebook) {
 	page->SetSizer(root);
 	parentNotebook->AddPage(page, "Preset", true);
 	presetChoice->Bind(wxEVT_CHOICE, &ProceduralGeneratorDialog::OnPresetChanged, this);
+	engineChoice->Bind(wxEVT_CHOICE, &ProceduralGeneratorDialog::OnEngineChanged, this);
+	learnButton->Bind(wxEVT_BUTTON, &ProceduralGeneratorDialog::OnLearnStyle, this);
+	forgetLearnedButton->Bind(wxEVT_BUTTON, &ProceduralGeneratorDialog::OnForgetLearnedStyle, this);
 	randomize->Bind(wxEVT_BUTTON, &ProceduralGeneratorDialog::OnRandomize, this);
 	interpret->Bind(wxEVT_BUTTON, &ProceduralGeneratorDialog::OnInterpretBrief, this);
 }
@@ -723,7 +531,7 @@ void ProceduralGeneratorDialog::BuildMaterialsPage(wxNotebook* parentNotebook) {
 	auto* page = new wxPanel(parentNotebook);
 	auto* root = new wxBoxSizer(wxVERTICAL);
 	const wxString activeClient = wxString::Format("%s (ID %d)", wxstr(g_gui.GetCurrentVersion().getName()), g_gui.GetCurrentVersionID());
-	auto* explanation = new wxStaticText(page, wxID_ANY, "Active client: " + activeClient + "\nAll entries below are brushes loaded by this client version. No item ID or material from the reference ZIP is used.");
+	auto* explanation = new wxStaticText(page, wxID_ANY, "Active client: " + activeClient + "\nAll entries below are brushes loaded by this client version. No item ID or material from the reference ZIP is used. Tree, bush and stone brushes are optional: without one, that vegetation uses the decoration brush.");
 	explanation->Wrap(800);
 	root->Add(explanation, 0, wxEXPAND | wxALL, 12);
 	auto* grid = new wxFlexGridSizer(2, 8, 10);
@@ -739,6 +547,15 @@ void ProceduralGeneratorDialog::BuildMaterialsPage(wxNotebook* parentNotebook) {
 	grid->Add(new wxStaticText(page, wxID_ANY, "Decoration doodad brush:"), 0, wxALIGN_CENTER_VERTICAL);
 	doodadChoice = new wxChoice(page, wxID_ANY);
 	grid->Add(doodadChoice, 1, wxEXPAND);
+	grid->Add(new wxStaticText(page, wxID_ANY, "Tree doodad brush (Surface):"), 0, wxALIGN_CENTER_VERTICAL);
+	treeChoice = new wxChoice(page, wxID_ANY);
+	grid->Add(treeChoice, 1, wxEXPAND);
+	grid->Add(new wxStaticText(page, wxID_ANY, "Bush doodad brush (Surface):"), 0, wxALIGN_CENTER_VERTICAL);
+	bushChoice = new wxChoice(page, wxID_ANY);
+	grid->Add(bushChoice, 1, wxEXPAND);
+	grid->Add(new wxStaticText(page, wxID_ANY, "Stone doodad brush (Surface):"), 0, wxALIGN_CENTER_VERTICAL);
+	stoneChoice = new wxChoice(page, wxID_ANY);
+	grid->Add(stoneChoice, 1, wxEXPAND);
 	grid->Add(new wxStaticText(page, wxID_ANY, "Aligned floor transition doodad brush:"), 0, wxALIGN_CENTER_VERTICAL);
 	transitionChoice = new wxChoice(page, wxID_ANY);
 	grid->Add(transitionChoice, 1, wxEXPAND);
@@ -859,9 +676,13 @@ void ProceduralGeneratorDialog::FinishBrushInitialization() {
 	}
 	wallChoice->Bind(wxEVT_CHOICE, invalidateMaterialPreview);
 	doodadChoice->Bind(wxEVT_CHOICE, invalidateMaterialPreview);
+	treeChoice->Bind(wxEVT_CHOICE, invalidateMaterialPreview);
+	bushChoice->Bind(wxEVT_CHOICE, invalidateMaterialPreview);
+	stoneChoice->Bind(wxEVT_CHOICE, invalidateMaterialPreview);
 	transitionChoice->Bind(wxEVT_CHOICE, invalidateMaterialPreview);
 	UpdatePresetDefaults(true);
 	brushesReady = true;
+	learnButton->Enable(true);
 	SetGeneratingState(false);
 	progressGauge->SetValue(0);
 	statusText->SetLabel("Ready. Preview generation does not modify the map.");
@@ -911,6 +732,13 @@ void ProceduralGeneratorDialog::SelectRecommendedBrushes() {
 	SelectByKeywords(wallChoice, wall);
 	SelectByKeywords(doodadChoice, doodad);
 	SelectByKeywords(transitionChoice, { "stair", "ramp", "ladder", "hole" });
+	SelectByKeywords(treeChoice, preset == ProceduralMap::Preset::SnowArea ? std::vector<wxString> { "pine", "fir", "tree" } : preset == ProceduralMap::Preset::Desert ? std::vector<wxString> { "palm", "cactus", "tree" }
+																																									   : std::vector<wxString> { "tree", "trees" });
+	SelectByKeywords(bushChoice, { "bush", "bushes", "shrub" });
+	SelectByKeywords(stoneChoice, { "stones", "stone", "rocks", "rock" });
+	if (learnedStyle) {
+		SelectLearnedBrushes();
+	}
 }
 
 void ProceduralGeneratorDialog::UpdateAreaSummary() {
@@ -1033,19 +861,7 @@ void ProceduralGeneratorDialog::BuildAllowedMask(ProceduralMap::GenerationReques
 }
 
 void ProceduralGeneratorDialog::BuildProtectedMask(ProceduralMap::GenerationRequest& request) const {
-	request.protectedCells.assign(request.cellCount(), uint8_t { 0 });
-	const size_t width = static_cast<size_t>(request.width());
-	const size_t height = static_cast<size_t>(request.height());
-	for (int z = request.minZ; z <= request.maxZ; ++z) {
-		for (int y = request.minY; y <= request.maxY; ++y) {
-			for (int x = request.minX; x <= request.maxX; ++x) {
-				const size_t index = (static_cast<size_t>(z - request.minZ) * height + static_cast<size_t>(y - request.minY)) * width + static_cast<size_t>(x - request.minX);
-				if (request.allowedCells[index] != 0 && IsProtectedTile(editor.map.getTile(x, y, z))) {
-					request.protectedCells[index] = 1;
-				}
-			}
-		}
-	}
+	ProceduralMap::BuildProtectedMask(editor.map, request);
 }
 
 ProceduralMap::GenerationRequest ProceduralGeneratorDialog::ReadRequest(wxString& error) const {
@@ -1081,6 +897,15 @@ ProceduralMap::GenerationRequest ProceduralGeneratorDialog::ReadRequest(wxString
 		return request;
 	}
 	request.preset = static_cast<ProceduralMap::Preset>(std::max(0, presetChoice->GetSelection()));
+	request.engine = static_cast<ProceduralMap::Engine>(std::max(0, engineChoice->GetSelection()));
+	if (request.engine == ProceduralMap::Engine::Surface) {
+		if (!ProceduralMap::SurfaceSupportsPreset(request.preset)) {
+			error = wxString::Format("The Surface engine has no recipe for the %s preset. Use the Classic engine for caves, dungeons and cities.", wxString::FromUTF8(ProceduralMap::PresetName(request.preset)));
+			return request;
+		}
+		request.surface = learnedStyle ? learnedStyle->style : ProceduralMap::DefaultSurfaceStyle(request.preset);
+		request.surface.vegetation = decorationDensity->GetValue() > 0;
+	}
 	request.replacementMode = static_cast<ProceduralMap::ReplacementMode>(std::max(0, replacementChoice->GetSelection()));
 	request.edgeBlending = static_cast<ProceduralMap::EdgeBlending>(std::max(0, edgeChoice->GetSelection()));
 	request.parameters.noiseScale = noiseScale->GetValue();
@@ -1191,13 +1016,19 @@ void ProceduralGeneratorDialog::OnBrushTimer(wxTimerEvent&) {
 
 		constexpr size_t firstGround = static_cast<size_t>(ProceduralMap::MaterialRole::Base);
 		constexpr size_t groundChoiceCount = static_cast<size_t>(ProceduralMap::MaterialRole::Count) - firstGround;
-		constexpr size_t totalChoiceCount = groundChoiceCount + 3;
+		constexpr size_t totalChoiceCount = groundChoiceCount + 6;
 		if (brushChoiceLoadIndex < groundChoiceCount) {
 			PopulateBrushChoice(groundChoices[firstGround + brushChoiceLoadIndex], groundBrushes, groundBrushNames);
 		} else if (brushChoiceLoadIndex == groundChoiceCount) {
 			PopulateBrushChoice(wallChoice, wallBrushes, wallBrushNames);
 		} else if (brushChoiceLoadIndex == groundChoiceCount + 1) {
 			PopulateBrushChoice(doodadChoice, doodadBrushes, doodadBrushNames);
+		} else if (brushChoiceLoadIndex == groundChoiceCount + 2) {
+			PopulateBrushChoice(treeChoice, doodadBrushes, doodadBrushNames);
+		} else if (brushChoiceLoadIndex == groundChoiceCount + 3) {
+			PopulateBrushChoice(bushChoice, doodadBrushes, doodadBrushNames);
+		} else if (brushChoiceLoadIndex == groundChoiceCount + 4) {
+			PopulateBrushChoice(stoneChoice, doodadBrushes, doodadBrushNames);
 		} else {
 			PopulateBrushChoice(transitionChoice, doodadBrushes, doodadBrushNames);
 		}
@@ -1320,6 +1151,7 @@ void ProceduralGeneratorDialog::UpdateValidationReport() {
 		return;
 	}
 	wxString report;
+	report << wxString::Format("Engine: %s%s\n", wxString::FromUTF8(ProceduralMap::EngineName(plan->request.engine)), plan->request.engine == ProceduralMap::Engine::Surface && plan->request.surface.learned ? " (learned style)" : "");
 	report << wxString::Format("Preset: %s\nSeed: %llu\nPlan hash: %016llX\n\n", wxString::FromUTF8(ProceduralMap::PresetName(plan->request.preset)), static_cast<unsigned long long>(plan->request.seed), static_cast<unsigned long long>(plan->stableHash));
 	report << wxString::Format("Selected cells: %zu\nProtected cells excluded from planning: %zu\nPlanned tiles: %zu\nWalkable tiles: %zu\nWall positions: %zu\nDecoration positions: %zu\nPoints of interest: %zu\nRooms / chambers placed: %zu\nDetected walkable regions: %zu\nConnectivity repairs: %zu\nApproximate plan memory: %.2f MiB\n\n", plan->statistics.allowedTiles, plan->statistics.protectedTiles, plan->statistics.plannedTiles, plan->statistics.walkableTiles, plan->statistics.wallTiles, plan->statistics.decorationTiles, plan->statistics.pointOfInterestTiles, plan->statistics.roomsPlaced, plan->statistics.connectedRegions, plan->statistics.repairedConnections, plan->statistics.approximateBytes / (1024.0 * 1024.0));
 	ProtectionSummary protection;
@@ -1430,34 +1262,29 @@ bool ProceduralGeneratorDialog::ValidateMaterials(std::vector<ProceduralMap::Val
 	if (!plan) {
 		return false;
 	}
-	std::array<bool, static_cast<size_t>(ProceduralMap::MaterialRole::Count)> usedRoles {};
-	const bool appliesObjects = plan->request.replacementMode != ProceduralMap::ReplacementMode::ReplaceGroundOnly;
-	bool needsWall = false;
-	bool needsDecoration = false;
-	bool needsTransition = false;
-	for (const auto& cell : plan->cells) {
-		if (cell.material != ProceduralMap::MaterialRole::None) {
-			usedRoles[static_cast<size_t>(cell.material)] = true;
-		}
-		needsWall = needsWall || (appliesObjects && (cell.features & ProceduralMap::FeatureWall) != 0);
-		needsDecoration = needsDecoration || (appliesObjects && (cell.features & ProceduralMap::FeatureDecoration) != 0);
-		needsTransition = needsTransition || (appliesObjects && (cell.features & ProceduralMap::FeatureTransition) != 0);
+	return ProceduralMap::ValidateProceduralBrushes(*plan, CurrentBrushes(), issues);
+}
+
+ProceduralMap::ProceduralBrushes ProceduralGeneratorDialog::CurrentBrushes() const {
+	ProceduralMap::ProceduralBrushes brushes;
+	for (size_t role = static_cast<size_t>(ProceduralMap::MaterialRole::Base); role < static_cast<size_t>(ProceduralMap::MaterialRole::Count); ++role) {
+		brushes.grounds[role] = SelectedGround(static_cast<ProceduralMap::MaterialRole>(role));
 	}
-	for (size_t role = static_cast<size_t>(ProceduralMap::MaterialRole::Base); role < usedRoles.size(); ++role) {
-		if (usedRoles[role] && !SelectedGround(static_cast<ProceduralMap::MaterialRole>(role))) {
-			issues.push_back({ ProceduralMap::IssueSeverity::Error, std::string("Select an active-client ground brush for the ") + ProceduralMap::MaterialRoleName(static_cast<ProceduralMap::MaterialRole>(role)) + " material role." });
-		}
+	brushes.wall = SelectedWall();
+	brushes.decoration = SelectedDoodad(doodadChoice);
+	brushes.tree = SelectedDoodad(treeChoice);
+	brushes.bush = SelectedDoodad(bushChoice);
+	brushes.stone = SelectedDoodad(stoneChoice);
+	brushes.transition = SelectedDoodad(transitionChoice);
+	return brushes;
+}
+
+bool ProceduralGeneratorDialog::ApplyPlan(wxString& error) {
+	if (!plan) {
+		error = "Generate and validate a preview before applying.";
+		return false;
 	}
-	if (needsWall && !SelectedWall()) {
-		issues.push_back({ ProceduralMap::IssueSeverity::Error, "The plan contains walls, but no active-client WallBrush is selected." });
-	}
-	if (needsDecoration && !SelectedDoodad(doodadChoice)) {
-		issues.push_back({ ProceduralMap::IssueSeverity::Error, "The plan contains decorations, but no compatible active-client DoodadBrush is selected." });
-	}
-	if (needsTransition && !SelectedDoodad(transitionChoice)) {
-		issues.push_back({ ProceduralMap::IssueSeverity::Error, "The multi-floor plan requires an explicitly selected stair/ramp/transition DoodadBrush." });
-	}
-	return std::none_of(issues.begin(), issues.end(), [](const auto& issue) { return issue.severity == ProceduralMap::IssueSeverity::Error; });
+	return ProceduralMap::ApplyProceduralPlan(editor, *plan, CurrentBrushes(), error);
 }
 
 bool ProceduralGeneratorDialog::ConfirmDestructiveApply() const {
@@ -1476,207 +1303,6 @@ bool ProceduralGeneratorDialog::ConfirmDestructiveApply() const {
 		impact.blockingObjectsRemoved, impact.skippedProtectedTiles, impact.objectsPreserved
 	);
 	return wxMessageBox(message, "Confirm generated map changes", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, const_cast<ProceduralGeneratorDialog*>(this)) == wxYES;
-}
-
-bool ProceduralGeneratorDialog::ApplyPlan(wxString& error) {
-	if (!plan) {
-		error = "Generate and validate a preview before applying.";
-		return false;
-	}
-	std::unique_ptr<BatchAction> batch;
-	try {
-		std::vector<ProceduralMap::ValidationIssue> materialIssues;
-		if (!ValidateMaterials(materialIssues)) {
-			error = wxstr(materialIssues.front().message);
-			return false;
-		}
-
-		batch.reset(editor.actionQueue->createBatch(ACTION_GENERATE_AREA));
-		std::vector<const ProceduralMap::GeneratedCell*> affected;
-		affected.reserve(plan->cells.size());
-		for (const auto& cell : plan->cells) {
-			Tile* oldTile = editor.map.getTile(cell.x, cell.y, cell.z);
-			if (IsApplyEligible(*plan, cell, oldTile)) {
-				affected.push_back(&cell);
-			}
-		}
-		if (affected.empty()) {
-			error = "No eligible tile remains after replacement policy and protected-content checks.";
-			return false;
-		}
-
-		ScopedRandomSeed deterministicBrushRandom(plan->request.seed);
-		auto groundAction = std::unique_ptr<Action>(editor.actionQueue->createAction(batch.get()));
-		for (const auto* cell : affected) {
-			const Position position(cell->x, cell->y, cell->z);
-			TileLocation* location = editor.map.createTileL(position);
-			Tile* oldTile = location->get();
-			const bool wasSelected = oldTile && oldTile->isSelected();
-			std::unique_ptr<Tile> newTile;
-			if (oldTile && plan->request.replacementMode != ProceduralMap::ReplacementMode::ReplaceEverything) {
-				newTile.reset(oldTile->deepCopy(editor.map));
-			} else {
-				newTile.reset(editor.map.allocator(location));
-			}
-			delete newTile->ground;
-			newTile->ground = nullptr;
-			if (plan->request.replacementMode != ProceduralMap::ReplacementMode::ReplaceEverything) {
-				RemoveConflictingItems(*newTile, *cell, plan->request.replacementMode);
-			}
-			GroundBrush* ground = SelectedGround(cell->material);
-			if (!ground) {
-				throw std::runtime_error(std::string("Missing ground brush for ") + ProceduralMap::MaterialRoleName(cell->material) + ".");
-			}
-			ground->draw(&editor.map, newTile.get(), nullptr);
-			if (!newTile->ground) {
-				throw std::runtime_error(std::string("The selected ground brush '") + ground->getName() + "' did not create a valid ground item.");
-			}
-			if (wasSelected) {
-				newTile->select();
-			}
-			newTile->update();
-			groundAction->addChange(newd Change(newTile.release()));
-		}
-		batch->addAndCommitAction(groundAction.release());
-
-		const bool updateBorders = plan->request.replacementMode != ProceduralMap::ReplacementMode::ReplaceGroundOnly;
-		if (updateBorders) {
-			auto borderAction = std::unique_ptr<Action>(editor.actionQueue->createAction(batch.get()));
-			for (const auto* cell : affected) {
-				Tile* current = editor.map.getTile(cell->x, cell->y, cell->z);
-				if (!current) {
-					continue;
-				}
-				auto newTile = std::unique_ptr<Tile>(current->deepCopy(editor.map));
-				newTile->cleanBorders();
-				newTile->borderize(&editor.map);
-				newTile->update();
-				borderAction->addChange(newd Change(newTile.release()));
-			}
-			batch->addAndCommitAction(borderAction.release());
-		}
-
-		const bool addObjects = plan->request.replacementMode != ProceduralMap::ReplacementMode::ReplaceGroundOnly;
-		if (addObjects) {
-			if (WallBrush* wall = SelectedWall()) {
-				auto wallAction = std::unique_ptr<Action>(editor.actionQueue->createAction(batch.get()));
-				for (const auto* cell : affected) {
-					if ((cell->features & ProceduralMap::FeatureWall) == 0) {
-						continue;
-					}
-					Tile* current = editor.map.getTile(cell->x, cell->y, cell->z);
-					if (!current) {
-						continue;
-					}
-					auto newTile = std::unique_ptr<Tile>(current->deepCopy(editor.map));
-					newTile->cleanWalls();
-					wall->draw(&editor.map, newTile.get(), nullptr);
-					if (!newTile->hasWall()) {
-						throw std::runtime_error(std::string("The selected wall brush '") + wall->getName() + "' did not create a valid wall item.");
-					}
-					newTile->update();
-					wallAction->addChange(newd Change(newTile.release()));
-				}
-				batch->addAndCommitAction(wallAction.release());
-				auto wallizeAction = std::unique_ptr<Action>(editor.actionQueue->createAction(batch.get()));
-				for (const auto* cell : affected) {
-					if ((cell->features & ProceduralMap::FeatureWall) == 0) {
-						continue;
-					}
-					Tile* current = editor.map.getTile(cell->x, cell->y, cell->z);
-					if (!current || !current->hasWall()) {
-						continue;
-					}
-					auto newTile = std::unique_ptr<Tile>(current->deepCopy(editor.map));
-					newTile->wallize(&editor.map);
-					newTile->update();
-					wallizeAction->addChange(newd Change(newTile.release()));
-				}
-				batch->addAndCommitAction(wallizeAction.release());
-			}
-
-			auto objectAction = std::unique_ptr<Action>(editor.actionQueue->createAction(batch.get()));
-			DoodadBrush* decoration = SelectedDoodad(doodadChoice);
-			DoodadBrush* transition = SelectedDoodad(transitionChoice);
-			std::set<std::tuple<int, int, int>> objectBorderPositions;
-			std::unordered_set<uint64_t> affectedPositions;
-			affectedPositions.reserve(affected.size());
-			for (const auto* cell : affected) {
-				affectedPositions.insert(PositionKey(cell->x, cell->y, cell->z));
-			}
-			for (const auto* cell : affected) {
-				DoodadBrush* brush = (cell->features & ProceduralMap::FeatureTransition) != 0 ? transition : ((cell->features & ProceduralMap::FeatureDecoration) != 0 ? decoration : nullptr);
-				if (!brush) {
-					continue;
-				}
-				Tile* current = editor.map.getTile(cell->x, cell->y, cell->z);
-				if (!current || (current->isBlocking() && !brush->placeOnBlocking())) {
-					continue;
-				}
-				auto newTile = std::unique_ptr<Tile>(current->deepCopy(editor.map));
-				const int before = newTile->size();
-				const uint32_t beforeGround = newTile->ground ? newTile->ground->getID() : 0;
-				int variation = static_cast<int>(MixApplyHash(plan->request.seed ^ PositionKey(cell->x, cell->y, cell->z) ^ 0xD00DULL) % static_cast<uint64_t>(std::max(1, brush->getMaxVariation())));
-				brush->draw(&editor.map, newTile.get(), &variation);
-				const uint32_t afterGround = newTile->ground ? newTile->ground->getID() : 0;
-				if (newTile->size() == before && beforeGround == afterGround) {
-					throw std::runtime_error(std::string("The selected doodad brush '") + brush->getName() + "' did not create an item.");
-				}
-				newTile->update();
-				objectAction->addChange(newd Change(newTile.release()));
-				if (updateBorders && brush->doNewBorders()) {
-					for (int offsetY = -1; offsetY <= 1; ++offsetY) {
-						for (int offsetX = -1; offsetX <= 1; ++offsetX) {
-							const int x = cell->x + offsetX;
-							const int y = cell->y + offsetY;
-							if (plan->request.isAllowed(x, y, cell->z) && affectedPositions.contains(PositionKey(x, y, cell->z))) {
-								objectBorderPositions.emplace(x, y, cell->z);
-							}
-						}
-					}
-				}
-			}
-			batch->addAndCommitAction(objectAction.release());
-			if (!objectBorderPositions.empty()) {
-				auto objectBorderAction = std::unique_ptr<Action>(editor.actionQueue->createAction(batch.get()));
-				for (const auto& [x, y, z] : objectBorderPositions) {
-					Tile* current = editor.map.getTile(x, y, z);
-					if (!current) {
-						continue;
-					}
-					auto newTile = std::unique_ptr<Tile>(current->deepCopy(editor.map));
-					newTile->borderize(&editor.map);
-					newTile->wallize(&editor.map);
-					newTile->update();
-					objectBorderAction->addChange(newd Change(newTile.release()));
-				}
-				batch->addAndCommitAction(objectBorderAction.release());
-			}
-		}
-
-		if (batch->size() == 0) {
-			error = "The plan did not produce any map change.";
-			return false;
-		}
-		editor.actionQueue->addBatch(batch.release());
-		return true;
-	} catch (const std::bad_alloc&) {
-		if (batch) {
-			batch->rollback();
-		}
-		error = "Not enough memory to apply the generated area. All committed phases were rolled back.";
-	} catch (const std::exception& exception) {
-		if (batch) {
-			batch->rollback();
-		}
-		error = wxString::FromUTF8(exception.what()) + " All committed phases were rolled back.";
-	} catch (...) {
-		if (batch) {
-			batch->rollback();
-		}
-		error = "Unexpected apply failure. All committed phases were rolled back.";
-	}
-	return false;
 }
 
 void ProceduralGeneratorDialog::OnApply(wxCommandEvent&) {
@@ -1720,6 +1346,7 @@ void ProceduralGeneratorDialog::OnSavePreset(wxCommandEvent&) {
 		json["version"] = 1;
 		json["clientVersion"] = g_gui.GetCurrentVersionID();
 		json["preset"] = static_cast<int>(request.preset);
+		json["engine"] = static_cast<int>(request.engine);
 		json["seed"] = request.seed;
 		json["replacementMode"] = static_cast<int>(request.replacementMode);
 		json["edgeBlending"] = static_cast<int>(request.edgeBlending);
@@ -1740,6 +1367,15 @@ void ProceduralGeneratorDialog::OnSavePreset(wxCommandEvent&) {
 		}
 		if (auto* brush = SelectedDoodad(transitionChoice)) {
 			brushes["Transition"] = brush->getName();
+		}
+		if (auto* brush = SelectedDoodad(treeChoice)) {
+			brushes["Tree"] = brush->getName();
+		}
+		if (auto* brush = SelectedDoodad(bushChoice)) {
+			brushes["Bush"] = brush->getName();
+		}
+		if (auto* brush = SelectedDoodad(stoneChoice)) {
+			brushes["Stone"] = brush->getName();
 		}
 		json["brushes"] = std::move(brushes);
 		std::ofstream output(dialog.GetPath().ToStdString(), std::ios::binary | std::ios::trunc);
@@ -1775,6 +1411,7 @@ void ProceduralGeneratorDialog::OnLoadPreset(wxCommandEvent&) {
 			wxMessageBox("This preset was saved for a different client version. Brush names will be validated against the currently active client; missing brushes will remain unselected.", "Client version changed", wxOK | wxICON_WARNING, this);
 		}
 		presetChoice->SetSelection(std::clamp(json.value("preset", 0), 0, static_cast<int>(ProceduralMap::Preset::Count) - 1));
+		engineChoice->SetSelection(std::clamp(json.value("engine", 0), 0, static_cast<int>(ProceduralMap::Engine::Count) - 1));
 		seedText->SetValue(wxString::Format("%llu", static_cast<unsigned long long>(json.value("seed", uint64_t { 1 }))));
 		replacementChoice->SetSelection(std::clamp(json.value("replacementMode", 2), 0, 4));
 		edgeChoice->SetSelection(std::clamp(json.value("edgeBlending", 1), 0, 2));
@@ -1820,6 +1457,15 @@ void ProceduralGeneratorDialog::OnLoadPreset(wxCommandEvent&) {
 			if (brushes.contains("Transition")) {
 				selectExact(transitionChoice, brushes["Transition"].get<std::string>());
 			}
+			if (brushes.contains("Tree")) {
+				selectExact(treeChoice, brushes["Tree"].get<std::string>());
+			}
+			if (brushes.contains("Bush")) {
+				selectExact(bushChoice, brushes["Bush"].get<std::string>());
+			}
+			if (brushes.contains("Stone")) {
+				selectExact(stoneChoice, brushes["Stone"].get<std::string>());
+			}
 		}
 		if (!missingBrushes.empty()) {
 			std::sort(missingBrushes.begin(), missingBrushes.end());
@@ -1846,14 +1492,213 @@ void ProceduralGeneratorDialog::OnLoadPreset(wxCommandEvent&) {
 
 void ProceduralGeneratorDialog::OnCancel(wxCommandEvent&) {
 	closing = true;
+	StopLearning();
 	StopWorker();
 	EndModal(wxID_CANCEL);
 }
 
 void ProceduralGeneratorDialog::OnClose(wxCloseEvent&) {
 	closing = true;
+	StopLearning();
 	StopWorker();
 	EndModal(wxID_CANCEL);
+}
+
+void ProceduralGeneratorDialog::InvalidatePreview(const wxString& reason) {
+	if (!plan) {
+		return;
+	}
+	plan.reset();
+	applyButton->Enable(false);
+	regenerateButton->Enable(false);
+	previewFloorChoice->Clear();
+	previewPanel->SetPlan(nullptr, {}, launchFloor);
+	validationText->SetValue(reason + " Generate a new preview.");
+	statusText->SetLabel(reason);
+}
+
+void ProceduralGeneratorDialog::OnEngineChanged(wxCommandEvent&) {
+	const auto engine = static_cast<ProceduralMap::Engine>(std::max(0, engineChoice->GetSelection()));
+	const auto preset = static_cast<ProceduralMap::Preset>(std::max(0, presetChoice->GetSelection()));
+	InvalidatePreview("Generation engine changed; preview invalidated.");
+	if (engine == ProceduralMap::Engine::Surface && !ProceduralMap::SurfaceSupportsPreset(preset)) {
+		statusText->SetLabel(wxString::Format("The Surface engine has no recipe for %s; choose another preset or the Classic engine.", wxString::FromUTF8(ProceduralMap::PresetName(preset))));
+	}
+}
+
+void ProceduralGeneratorDialog::StopLearning() {
+	if (learnTimer) {
+		learnTimer->Stop();
+	}
+	if (learnWorker.joinable()) {
+		learnWorker.request_stop();
+		learnWorker.join();
+	}
+}
+
+void ProceduralGeneratorDialog::OnLearnStyle(wxCommandEvent&) {
+	if (!brushesReady || learnWorker.joinable()) {
+		return;
+	}
+	const int x0 = startX->GetValue();
+	const int y0 = startY->GetValue();
+	const int z = startZ->GetValue();
+	const int width = endX->GetValue() - x0 + 1;
+	const int height = endY->GetValue() - y0 + 1;
+	if (z > 7 || width > ProceduralMap::MaximumLearningSide || height > ProceduralMap::MaximumLearningSide || width <= 0 || height <= 0) {
+		wxMessageBox(wxString::Format("Set the Area tab to the region to learn from: one surface floor (0-7) and at most %d x %d tiles. The current area is %d x %d on floor %d.", ProceduralMap::MaximumLearningSide, ProceduralMap::MaximumLearningSide, std::max(0, width), std::max(0, height), z), "Learn Style", wxOK | wxICON_INFORMATION, this);
+		return;
+	}
+	const wxString question = wxString::Format(
+		"Learn the terrain style of %d x %d tiles at (%d, %d, %d)?\n\nOnly statistics are kept: ground proportions, neighbour patterns, patch and feature scales, vegetation rates and the workspace brushes used most. No tile, item or structure is copied.\n\nConfirm that you may use this map as a style source.",
+		width, height, x0, y0, z
+	);
+	if (wxMessageBox(question, "Learn Style", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES) {
+		return;
+	}
+	auto region = std::make_shared<ProceduralMap::LearningRegion>();
+	std::string error;
+	{
+		wxBusyCursor busy;
+		if (!ProceduralMap::ReadLearningRegion(editor.map, x0, y0, z, width, height, *region, error)) {
+			wxMessageBox(wxstr(error), "Learn Style", wxOK | wxICON_ERROR, this);
+			return;
+		}
+	}
+	region->client = g_gui.GetCurrentVersion().getName();
+	{
+		std::scoped_lock lock(learnMutex);
+		pendingLearned.reset();
+		learnError.clear();
+	}
+	learnDone = false;
+	learnedSource = wxString::Format("%d x %d at (%d, %d, %d)", width, height, x0, y0, z);
+	learnButton->Enable(false);
+	learnedText->SetLabel("Learning... (the map is not modified; Cancel stops it)");
+	try {
+		learnWorker = std::jthread([this, region](std::stop_token stop) {
+			ProceduralMap::LearnedStyle learned;
+			std::string failure;
+			const bool ok = ProceduralMap::LearnSurfaceStyle(*region, true, stop, learned, failure);
+			{
+				std::scoped_lock lock(learnMutex);
+				if (ok) {
+					pendingLearned = std::move(learned);
+				} else {
+					learnError = failure.empty() ? std::string("Learning failed.") : failure;
+				}
+			}
+			learnDone.store(true, std::memory_order_release);
+		});
+	} catch (const std::exception& exception) {
+		learnButton->Enable(true);
+		learnedText->SetLabel(wxString("Could not start learning: ") + wxString::FromUTF8(exception.what()));
+		return;
+	}
+	learnTimer->Start(kWorkerTimerIntervalMs);
+}
+
+void ProceduralGeneratorDialog::OnLearnTimer(wxTimerEvent&) {
+	if (!learnDone.load(std::memory_order_acquire)) {
+		return;
+	}
+	learnTimer->Stop();
+	if (learnWorker.joinable()) {
+		learnWorker.join();
+	}
+	learnButton->Enable(true);
+	std::optional<ProceduralMap::LearnedStyle> learned;
+	std::string error;
+	{
+		std::scoped_lock lock(learnMutex);
+		learned = std::move(pendingLearned);
+		error = std::move(learnError);
+		pendingLearned.reset();
+		learnError.clear();
+	}
+	if (!learned) {
+		learnedText->SetLabel(wxstr(error));
+		learnedText->Wrap(760);
+		if (!closing) {
+			wxMessageBox(wxstr(error), "Learn Style", wxOK | wxICON_WARNING, this);
+		}
+		UpdateLearnedText();
+		return;
+	}
+	learnedStyle = std::move(learned);
+	engineChoice->SetSelection(static_cast<int>(ProceduralMap::Engine::Surface));
+	if (!ProceduralMap::SurfaceSupportsPreset(static_cast<ProceduralMap::Preset>(std::max(0, presetChoice->GetSelection())))) {
+		presetChoice->SetSelection(static_cast<int>(ProceduralMap::Preset::Custom));
+	}
+	SelectLearnedBrushes();
+	forgetLearnedButton->Enable(true);
+	UpdateLearnedText();
+	InvalidatePreview("Learned style applied; preview invalidated.");
+	statusText->SetLabel("Style learned. Review Materials, then Generate Preview.");
+}
+
+void ProceduralGeneratorDialog::OnForgetLearnedStyle(wxCommandEvent&) {
+	learnedStyle.reset();
+	learnedSource.clear();
+	forgetLearnedButton->Enable(false);
+	UpdateLearnedText();
+	InvalidatePreview("Learned style removed; preview invalidated.");
+}
+
+void ProceduralGeneratorDialog::SelectLearnedBrushes() {
+	if (!learnedStyle) {
+		return;
+	}
+	const auto selectExact = [](wxChoice* choice, const std::string& name) {
+		if (!choice || name.empty()) {
+			return;
+		}
+		const int index = choice->FindString(wxstr(name), true);
+		if (index != wxNOT_FOUND) {
+			choice->SetSelection(index);
+		}
+	};
+	using ProceduralMap::MaterialRole;
+	selectExact(groundChoices[static_cast<size_t>(MaterialRole::Base)], learnedStyle->grassBrush);
+	selectExact(groundChoices[static_cast<size_t>(MaterialRole::Secondary)], learnedStyle->dirtBrush);
+	selectExact(groundChoices[static_cast<size_t>(MaterialRole::Rock)], learnedStyle->rockBrush);
+	selectExact(groundChoices[static_cast<size_t>(MaterialRole::Accent)], learnedStyle->shoreBrush);
+	selectExact(groundChoices[static_cast<size_t>(MaterialRole::Water)], learnedStyle->waterBrush);
+	selectExact(treeChoice, learnedStyle->treeBrush);
+	selectExact(bushChoice, learnedStyle->bushBrush);
+	selectExact(stoneChoice, learnedStyle->stoneBrush);
+}
+
+void ProceduralGeneratorDialog::UpdateLearnedText() {
+	if (!learnedStyle) {
+		learnedText->SetLabel("No learned style. The Surface engine uses the preset's settings.");
+		learnedText->Wrap(760);
+		return;
+	}
+	const auto& learned = *learnedStyle;
+	const auto& style = learned.style;
+	const auto orNone = [](const std::string& name) { return name.empty() ? wxString("-") : wxstr(name); };
+	wxString text = wxString::Format(
+		"Learned from %s: %llu tiles, %llu recognised. Shares: grass %.1f%%, dirt %.1f%%, rock %.1f%%, shore %.1f%%, water %.1f%%.\n"
+		"Terrain: feature %u, lakes %u/1000, rivers %u, rock %u/1000, dirt %u/1000, sea %u/1000. Vegetation: trees x%.2f, bushes %u/1000, stones %u/1000, clumping %u/1000.\n"
+		"Brushes: grass %s, dirt %s, rock %s, shore %s, water %s; tree %s, bush %s, stone %s.",
+		learnedSource, static_cast<unsigned long long>(learned.presentTiles), static_cast<unsigned long long>(learned.recognizedTiles),
+		learned.sharePermille[0] / 10.0, learned.sharePermille[1] / 10.0, learned.sharePermille[2] / 10.0, learned.sharePermille[3] / 10.0, learned.sharePermille[4] / 10.0,
+		style.featureSize, style.lakePermille, style.riverCount, style.rockPermille, style.dirtPermille, style.islandPermille, style.treeScalePermille / 1000.0, style.bushPermille, style.dirtStonePermille, style.clumpPermille,
+		orNone(learned.grassBrush), orNone(learned.dirtBrush), orNone(learned.rockBrush), orNone(learned.shoreBrush), orNone(learned.waterBrush), orNone(learned.treeBrush), orNone(learned.bushBrush), orNone(learned.stoneBrush)
+	);
+	std::vector<std::string> unmapped;
+	for (const auto& ground : learned.grounds) {
+		if (ground.kind == ProceduralMap::LearnedKind::Unmapped && unmapped.size() < 8) {
+			unmapped.push_back(ground.name);
+		}
+	}
+	if (!unmapped.empty()) {
+		text << "\nNot classified (choose their roles by hand in Materials if they matter): " << JoinWords(unmapped) << ".";
+	}
+	learnedText->SetLabel(text);
+	learnedText->Wrap(760);
+	GetSizer()->Layout();
 }
 
 bool RunProceduralMapGenerator(wxWindow* parent, Editor& editor, int currentFloor, const std::string& initialBrief, int initialWidth, int initialHeight) {
