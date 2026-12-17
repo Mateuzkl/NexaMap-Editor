@@ -44,6 +44,8 @@ public:
 	virtual void MacOpenFiles(const wxArrayString& fileNames);
 	int OnExit() override;
 	int OnRun() override;
+	// Non-zero when a command-line audit failed; returned by OnRun().
+	int m_audit_exit_code = 0;
 	void Unload();
 	void ShutdownServices();
 	bool RequestApplicationRestart();

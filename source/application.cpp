@@ -600,6 +600,7 @@ void Application::OnEventLoopEnter(wxEventLoopBase* loop) {
 		unsigned long cycles = 0;
 		if (!wxString(argv[3]).ToULong(&cycles) || cycles < 1 || cycles > 1000) {
 			std::cerr << "[audit] cycles must be between 1 and 1000" << std::endl;
+			m_audit_exit_code = 2;
 			ExitMainLoop();
 			return;
 		}
@@ -607,6 +608,7 @@ void Application::OnEventLoopEnter(wxEventLoopBase* loop) {
 		CallAfter([this, mapFile, cycles, saveDirectory] {
 			const int status = BenchmarkWorkspace(FileName(mapFile), static_cast<unsigned>(cycles), saveDirectory);
 			std::cout << "[audit] completed=" << (status == 0) << std::endl;
+			m_audit_exit_code = status == 0 ? 0 : 1;
 			g_gui.root->Close();
 		});
 		return;
@@ -703,7 +705,10 @@ bool Application::RequestApplicationRestart() {
 
 int Application::OnRun() {
 	std::cerr << "[info] Application event loop started" << std::endl;
-	const int exitCode = wxApp::OnRun();
+	int exitCode = wxApp::OnRun();
+	if (exitCode == 0 && m_audit_exit_code != 0) {
+		exitCode = m_audit_exit_code;
+	}
 	std::cerr << "[info] Application event loop stopped with code " << exitCode << std::endl;
 	return exitCode;
 }
@@ -830,7 +835,9 @@ MainFrame::MainFrame(const wxString& title, const wxPoint& pos, const wxSize& si
 
 	UpdateMenubar();
 	workspaceAssetTimer.SetOwner(this);
-	Bind(wxEVT_TIMER, [](wxTimerEvent&) { g_gui.PollWorkspaceAssetChanges(); }, workspaceAssetTimer.GetId());
+	Bind(
+		wxEVT_TIMER, [](wxTimerEvent&) { g_gui.PollWorkspaceAssetChanges(); }, workspaceAssetTimer.GetId()
+	);
 	workspaceAssetTimer.Start(1500);
 }
 
