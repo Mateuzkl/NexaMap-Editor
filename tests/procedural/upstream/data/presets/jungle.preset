@@ -1,0 +1,63 @@
+terrain-preset/1
+terrain-bridge-brush	bridge
+terrain-building-density	30
+terrain-building-dungeons	0
+terrain-building-stairs	ramp
+terrain-building-storeys	0
+terrain-bush-brush	tall jungle grass
+terrain-camp-count	0
+terrain-campfire-brush	
+terrain-candidate-count	1
+terrain-cave-door-brush	stone wall
+terrain-cave-door-corridors	0
+terrain-cave-entrance-brush	cave enter
+terrain-cave-entrance-style	Rock face
+terrain-cave-entrances	0
+terrain-cave-exit-brush	ramp
+terrain-cave-far-exits	1
+terrain-cave-ground-brush	cave
+terrain-cave-wall-brush	mountain
+terrain-dirt-brush	jungle dirt
+terrain-dirt-weight	2
+terrain-door-type	Normal door
+terrain-doors	0
+terrain-dungeon-descent	stairs down
+terrain-dungeon-floor	dark tiled stone floor
+terrain-dungeon-percent	20
+terrain-dungeon-stairs	ramp
+terrain-dungeon-wall	brick wall
+terrain-floor-brush	stone floor
+terrain-ford-length	0
+terrain-grass-brush	jungle grass
+terrain-grass-weight	4
+terrain-height	256
+terrain-mountain-passes	0
+terrain-path-brush	cobblestone
+terrain-path-length	40
+terrain-plateau-cliff	mountain
+terrain-plateau-ground	grass
+terrain-plateau-levels	1
+terrain-plateau-percent	0
+terrain-plateau-ramp	ramp
+terrain-profile	Built-in (manual settings)
+terrain-protection-margin	0
+terrain-repair	1
+terrain-retry-seeds	0
+terrain-rock-brush	rocky ground
+terrain-rock-passes	0
+terrain-ruin-percent	0
+terrain-secondary-biome	None
+terrain-secondary-share	30
+terrain-seed	1729
+terrain-shore-brush	sand
+terrain-smooth-beaches	1
+terrain-stone-brush	mossy rocks
+terrain-style	Natural surface (lakes, rivers, rock)
+terrain-tree-brush	palm trees
+terrain-upper-floor-percent	30
+terrain-vegetation	1
+terrain-wall-brush	stone wall
+terrain-walls	0
+terrain-water-brush	clear water
+terrain-water-weight	1
+terrain-width	256
