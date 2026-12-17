@@ -13,6 +13,7 @@
 #include <numbers>
 #include <queue>
 #include <tuple>
+#include <type_traits>
 #include <unordered_set>
 #include <utility>
 
@@ -667,7 +668,7 @@ namespace rme::procedural {
                 const int cx = int(centre % blocksWide), cy = int(centre / blocksWide);
                 const auto shapeSeed
                     = at(seed, uint32_t(region.x) + cx * blockStep, uint32_t(region.y) + cy * blockStep, uint32_t(region.z));
-                const auto target = std::clamp(plateau.size() * (100 + (shapeSeed % 81)) / 100, minimum, maximum);
+                const auto target = std::clamp<size_t>(plateau.size() * (100 + (shapeSeed % 81)) / 100, minimum, maximum);
                 const size_t limit = remaining <= maximum && remaining < target + minimum ? remaining : std::min(target, remaining);
                 const double direction = angle + (int((shapeSeed >> 8) % 31) - 15) / 100.0;
                 const double cosine = std::cos(direction), sine = std::sin(direction);
@@ -2711,7 +2712,7 @@ namespace rme::procedural {
                         uint16_t ground;
                         unsigned direction;
                     };
-                    std::array<Edge, poolLimit * offsets.size()> boundary;
+                    std::array<Edge, poolLimit * std::tuple_size_v<std::remove_cvref_t<decltype(offsets)>>> boundary;
                     size_t size = 0;
                     int opposite = 0;
                     int waterTiles = 0;
