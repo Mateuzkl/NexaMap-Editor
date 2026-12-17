@@ -32,14 +32,27 @@ namespace mcp {
 						size_t items = 0;
 						size_t missingAppearances = 0;
 						size_t missingSprites = 0;
+						size_t partialSprites = 0;
+						size_t unresolvedReferences = 0;
 						Json sample = Json::array();
 						std::as_const(g_items).forEachItemType([&](const ItemType& item) {
-							if (!item.id || item.isMetaItem()) return;
+							if (!item.id || item.isMetaItem()) {
+								return;
+							}
 							++items;
 							const char* issue = nullptr;
 							if (!item.clientID || !item.sprite) {
 								++missingAppearances;
 								issue = "missing appearance";
+							} else if (const size_t unresolved = item.sprite->countUnresolvedImages(g_gui.gfx); unresolved != 0) {
+								unresolvedReferences += unresolved;
+								if (!item.sprite->hasUsableImage(g_gui.gfx)) {
+									++missingSprites;
+									issue = "missing sprite reference";
+								} else {
+									++partialSprites;
+									issue = "partial sprite references";
+								}
 							} else if (!item.sprite->hasUsableImage(g_gui.gfx)) {
 								++missingSprites;
 								issue = "missing sprite reference";
@@ -49,8 +62,13 @@ namespace mcp {
 							}
 						});
 						return Json {
-							{ "items", items }, { "missingAppearances", missingAppearances }, { "missingSpriteReferences", missingSprites },
-							{ "assetFilesChanged", g_gui.HasPendingWorkspaceAssetChanges() }, { "sample", std::move(sample) },
+							{ "items", items },
+							{ "missingAppearances", missingAppearances },
+							{ "missingSpriteReferences", missingSprites },
+							{ "partialSpriteReferences", partialSprites },
+							{ "unresolvedSpriteReferences", unresolvedReferences },
+							{ "assetFilesChanged", g_gui.HasPendingWorkspaceAssetChanges() },
+							{ "sample", std::move(sample) },
 						};
 					}));
 				},
@@ -69,15 +87,23 @@ namespace mcp {
 					const uint32_t id = arguments.at("itemId").get<uint32_t>();
 					return StructuredResult(OnGui([id](const EditorContext&) {
 						const ItemType& item = g_items[id];
-						if (!item.id || item.isMetaItem()) throw Error("item ID is absent from the active catalog");
+						if (!item.id || item.isMetaItem()) {
+							throw Error("item ID is absent from the active catalog");
+						}
 						const auto classification = g_materials.classifyAsset(item);
 						Json result = {
-							{ "itemId", item.id }, { "clientId", item.clientID }, { "name", item.name },
+							{ "itemId", item.id },
+							{ "clientId", item.clientID },
+							{ "name", item.name },
 							{ "classification", SmartPalette::names[classification.category] },
-							{ "evidence", classification.evidence }, { "flags", {
-								{ "ground", item.isGroundTile() }, { "wall", item.isWall }, { "blocking", item.unpassable },
-								{ "floorChange", item.isFloorChange() }, { "moveable", item.moveable },
-							} },
+							{ "evidence", classification.evidence },
+							{ "flags", {
+										   { "ground", item.isGroundTile() },
+										   { "wall", item.isWall },
+										   { "blocking", item.unpassable },
+										   { "floorChange", item.isFloorChange() },
+										   { "moveable", item.moveable },
+									   } },
 						};
 						if (!item.sprite) {
 							result["imageStatus"] = "missing appearance";
@@ -87,6 +113,7 @@ namespace mcp {
 						result["tileWidth"] = width;
 						result["tileHeight"] = height;
 						result["spriteIds"] = item.sprite->getUniqueSpriteIds();
+						result["unresolvedSpriteReferences"] = item.sprite->countUnresolvedImages(g_gui.gfx);
 						if (!item.sprite->hasUsableImage(g_gui.gfx)) {
 							result["imageStatus"] = "missing sprite reference";
 							return result;
@@ -98,7 +125,9 @@ namespace mcp {
 							result["imageStatus"] = pending ? "pending" : "image could not be decoded";
 						} else {
 							bool visible = false;
-							for (size_t offset = 3; offset < rgba.size() && !visible; offset += 4) visible = rgba[offset] != 0;
+							for (size_t offset = 3; offset < rgba.size() && !visible; offset += 4) {
+								visible = rgba[offset] != 0;
+							}
 							result["imageStatus"] = visible ? "visible" : "transparent first frame";
 						}
 						return result;
@@ -111,12 +140,12 @@ namespace mcp {
 				{
 					{ "type", "object" },
 					{ "properties", {
-						{ "operation", { { "type", "string" }, { "enum", Json::array({ "generate", "classify" }) } } },
-						{ "itemId", { { "type", "integer" }, { "minimum", 1 }, { "maximum", UINT32_MAX } } },
-						{ "category", { { "type", "string" }, { "enum", SmartPalette::names } } },
-						{ "mapSessionId", { { "type", "integer" }, { "minimum", 1 } } },
-						{ "workspaceGeneration", { { "type", "integer" }, { "minimum", 0 } } },
-					} },
+										{ "operation", { { "type", "string" }, { "enum", Json::array({ "generate", "classify" }) } } },
+										{ "itemId", { { "type", "integer" }, { "minimum", 1 }, { "maximum", UINT32_MAX } } },
+										{ "category", { { "type", "string" }, { "enum", SmartPalette::names } } },
+										{ "mapSessionId", { { "type", "integer" }, { "minimum", 1 } } },
+										{ "workspaceGeneration", { { "type", "integer" }, { "minimum", 0 } } },
+									} },
 					{ "required", Json::array({ "operation" }) },
 					{ "additionalProperties", false },
 				},
@@ -130,16 +159,17 @@ namespace mcp {
 						} else if (operation == "classify") {
 							const auto category = arguments.at("category").get<std::string>();
 							const auto found = std::find(SmartPalette::names.begin(), SmartPalette::names.end(), category);
-							if (found == SmartPalette::names.end()) throw Error("unknown palette category");
+							if (found == SmartPalette::names.end()) {
+								throw Error("unknown palette category");
+							}
 							wxString error;
-							if (!g_materials.setSmartPaletteOverride(arguments.at("itemId").get<uint32_t>(),
-									static_cast<SmartPalette::Category>(found - SmartPalette::names.begin()), error)) {
+							if (!g_materials.setSmartPaletteOverride(arguments.at("itemId").get<uint32_t>(), static_cast<SmartPalette::Category>(found - SmartPalette::names.begin()), error)) {
 								throw Error(error.ToStdString(wxConvUTF8));
 							}
 						} else {
 							throw Error("unknown palette operation");
 						}
-						g_gui.RefreshPalettes(nullptr, false, false);
+						g_gui.RefreshSmartPalettes();
 						Json counts = Json::object();
 						for (size_t i = 0; i < SmartPalette::Count; ++i) {
 							counts[std::string(SmartPalette::names[i])] = g_materials.getSmartPaletteCounts()[i];

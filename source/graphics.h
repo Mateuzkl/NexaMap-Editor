@@ -137,8 +137,14 @@ public:
 	bool getRenderedFingerprint(SpriteVisualFingerprint& fingerprint, bool& pending, bool allowAsync = true);
 
 	int getDrawHeight() const;
-	std::pair<uint8_t, uint8_t> getTileDimensions() const { return { width, height }; }
+	std::pair<uint8_t, uint8_t> getTileDimensions() const {
+		return { width, height };
+	}
+	// True when at least one referenced image resolves; partially resolved
+	// appearances still draw, so palette classification keeps them.
 	bool hasUsableImage(const GraphicManager& graphics) const;
+	// Number of non-empty sprite references that resolve to no image.
+	size_t countUnresolvedImages(const GraphicManager& graphics) const;
 	std::pair<int, int> getDrawOffset() const;
 	uint8_t getMiniMapColor() const;
 
@@ -285,6 +291,9 @@ protected:
 
 	uint32_t id;
 	wxBitmap thumbnails[SPRITE_SIZE_COUNT];
+	// Manager whose thumbnail LRU references this sprite. GraphicManager keeps it
+	// current so the sprite can leave that cache before it is freed.
+	GraphicManager* thumbnailOwner = nullptr;
 
 public:
 	// GameSprite info
@@ -406,9 +415,15 @@ public:
 	}
 
 	uint32_t getItemSpriteMaxID() const;
-	bool usesExtendedClassicLayout() const { return otfi_found && (is_extended || has_transparency || has_frame_groups || has_frame_durations); }
-	bool hasClassicImage(uint32_t id) const { return id != 0 && id < sprite_offsets.size() && sprite_offsets[id] != 0; }
-	const wxFileName& getOtfiFileName() const { return otfi_path; }
+	bool usesExtendedClassicLayout() const {
+		return otfi_found && (is_extended || has_transparency || has_frame_groups || has_frame_durations);
+	}
+	bool hasClassicImage(uint32_t id) const {
+		return id != 0 && id < sprite_offsets.size() && sprite_offsets[id] != 0;
+	}
+	const wxFileName& getOtfiFileName() const {
+		return otfi_path;
+	}
 
 	// Get an unused texture id (this is acquired by simply increasing a value starting from 0x10000000)
 	GLuint getFreeTextureID();
@@ -429,7 +444,13 @@ public:
 	// Cleans old & unused textures according to config settings
 	void garbageCollection();
 	void touchThumbnail(GameSprite* sprite, size_t bytesAdded);
-	size_t getThumbnailCacheBytes() const { return thumbnailCacheBytes; }
+	void forgetThumbnail(GameSprite* sprite) noexcept;
+	size_t getThumbnailCacheEntries() const {
+		return thumbnailCache.size();
+	}
+	size_t getThumbnailCacheBytes() const {
+		return thumbnailCacheBytes;
+	}
 	void beginMapRenderTextureBudget(GLRenderer* activeRenderer, bool limitUploads = true);
 	bool endMapRenderTextureBudget();
 	bool canPrepareTextureUpload();
@@ -518,6 +539,8 @@ private:
 	std::list<GameSprite*> thumbnailRecency;
 	std::unordered_map<GameSprite*, ThumbnailCacheEntry> thumbnailCache;
 	size_t thumbnailCacheBytes = 0;
+	void resetThumbnailCache(bool unloadBitmaps) noexcept;
+	void adoptThumbnailEntries() noexcept;
 
 	DatFormat dat_format;
 	uint32_t item_count;

@@ -209,6 +209,7 @@ GraphicManager::GraphicManager() :
 }
 
 GraphicManager::~GraphicManager() {
+	resetThumbnailCache(false);
 	for (auto iter = sprite_space.begin(); iter != sprite_space.end(); ++iter) {
 		delete iter->second;
 	}
@@ -242,6 +243,8 @@ void GraphicManager::swap(GraphicManager& other) noexcept {
 	thumbnailRecency.swap(other.thumbnailRecency);
 	thumbnailCache.swap(other.thumbnailCache);
 	swap(thumbnailCacheBytes, other.thumbnailCacheBytes);
+	adoptThumbnailEntries();
+	other.adoptThumbnailEntries();
 	swap(dat_format, other.dat_format);
 	swap(item_count, other.item_count);
 	swap(creature_count, other.creature_count);
@@ -543,6 +546,7 @@ void GraphicManager::clear(bool clearPreloader) {
 	if (clearPreloader) {
 		g_spritePreloader.clear();
 	}
+	resetThumbnailCache(false);
 
 	SpriteMap new_sprite_space;
 	for (auto iter = sprite_space.begin(); iter != sprite_space.end(); ++iter) {
@@ -574,9 +578,6 @@ void GraphicManager::clear(bool clearPreloader) {
 
 	sprite_space.swap(new_sprite_space);
 	image_space.clear();
-	thumbnailCache.clear();
-	thumbnailRecency.clear();
-	thumbnailCacheBytes = 0;
 
 	item_count = 0;
 	creature_count = 0;
@@ -608,12 +609,36 @@ void GraphicManager::clear(bool clearPreloader) {
 }
 
 void GraphicManager::cleanSoftwareSprites() {
+	resetThumbnailCache(true);
+}
+
+void GraphicManager::resetThumbnailCache(bool unloadBitmaps) noexcept {
 	for (GameSprite* sprite : thumbnailRecency) {
-		sprite->unloadDC();
+		sprite->thumbnailOwner = nullptr;
+		if (unloadBitmaps) {
+			sprite->unloadDC();
+		}
 	}
 	thumbnailCache.clear();
 	thumbnailRecency.clear();
 	thumbnailCacheBytes = 0;
+}
+
+void GraphicManager::adoptThumbnailEntries() noexcept {
+	for (GameSprite* sprite : thumbnailRecency) {
+		sprite->thumbnailOwner = this;
+	}
+}
+
+void GraphicManager::forgetThumbnail(GameSprite* sprite) noexcept {
+	const auto entry = thumbnailCache.find(sprite);
+	if (entry == thumbnailCache.end()) {
+		return;
+	}
+	thumbnailCacheBytes -= entry->second.bytes;
+	thumbnailRecency.erase(entry->second.recent);
+	thumbnailCache.erase(entry);
+	sprite->thumbnailOwner = nullptr;
 }
 
 Sprite* GraphicManager::getSprite(int64_t id) {
@@ -1612,6 +1637,24 @@ bool GraphicManager::loadSpriteData(const FileName& datafile, wxString& error, w
 		warnings.push_back(wxString::Format("%s: %zu sprite offsets outside the image data.", datafile.GetFullName(), invalidOffsets));
 	}
 	if (!g_settings.getInteger(Config::USE_MEMCACHED_SPRITES)) {
+		// Progressive loading reads images later, but diagnostics and palette
+		// classification ask hasClassicImage() now, so a truncated image must not
+		// keep its offset in this mode either.
+		size_t truncatedImages = 0;
+		for (size_t id = 1; id < sprite_offsets.size(); ++id) {
+			if (!sprite_offsets[id]) {
+				continue;
+			}
+			const uint64_t sizeOffset = static_cast<uint64_t>(sprite_offsets[id]) + 3;
+			uint16_t size = 0;
+			if (!fh.seek(static_cast<size_t>(sizeOffset)) || !fh.getU16(size) || sizeOffset + sizeof(size) + size > fh.size()) {
+				sprite_offsets[id] = 0;
+				++truncatedImages;
+			}
+		}
+		if (truncatedImages != 0) {
+			warnings.push_back(wxString::Format("%s: %zu truncated sprite images.", datafile.GetFullName(), truncatedImages));
+		}
 		spritefile = nstr(datafile.GetFullPath());
 		sprite_file_handle = std::make_unique<FileReadHandle>(spritefile);
 		if (!sprite_file_handle->isOk()) {
@@ -1715,6 +1758,10 @@ bool GraphicManager::loadSpriteDump(uint8_t*& target, uint16_t& size, int sprite
 
 void GraphicManager::touchThumbnail(GameSprite* sprite, size_t bytesAdded) {
 	constexpr size_t budget = 4 * 1024 * 1024;
+	if (sprite->thumbnailOwner && sprite->thumbnailOwner != this) {
+		sprite->thumbnailOwner->forgetThumbnail(sprite);
+	}
+	sprite->thumbnailOwner = this;
 	auto [entry, inserted] = thumbnailCache.try_emplace(sprite, ThumbnailCacheEntry { 0, {} });
 	if (inserted) {
 		thumbnailRecency.push_front(sprite);
@@ -1729,6 +1776,7 @@ void GraphicManager::touchThumbnail(GameSprite* sprite, size_t bytesAdded) {
 		auto remove = thumbnailCache.find(oldest);
 		thumbnailCacheBytes -= remove->second.bytes;
 		oldest->unloadDC();
+		oldest->thumbnailOwner = nullptr;
 		thumbnailRecency.pop_back();
 		thumbnailCache.erase(remove);
 	}
@@ -1842,6 +1890,9 @@ GameSprite::GameSprite() :
 }
 
 GameSprite::~GameSprite() {
+	if (thumbnailOwner) {
+		thumbnailOwner->forgetThumbnail(this);
+	}
 	unloadDC();
 	for (auto iter = instanced_templates.begin(); iter != instanced_templates.end(); ++iter) {
 		delete *iter;
@@ -1867,6 +1918,12 @@ bool GameSprite::hasUsableImage(const GraphicManager& graphics) const {
 	return std::any_of(spriteList.begin(), spriteList.end(), [&graphics](const NormalImage* image) {
 		return image && image->id && (image->fromAssets || graphics.hasClassicImage(image->id));
 	});
+}
+
+size_t GameSprite::countUnresolvedImages(const GraphicManager& graphics) const {
+	return static_cast<size_t>(std::count_if(spriteList.begin(), spriteList.end(), [&graphics](const NormalImage* image) {
+		return image && image->id && !image->fromAssets && !graphics.hasClassicImage(image->id);
+	}));
 }
 
 bool GameSprite::getVisualPreviewRGBA(std::vector<uint8_t>& pixels, int& pixelWidth, int& pixelHeight, bool& pending, bool allowAsync, const Outfit* outfit) {
