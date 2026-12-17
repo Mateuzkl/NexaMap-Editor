@@ -24,8 +24,10 @@
 
 #include "client_version.h"
 #include "otml.h"
+#include "path_encoding.h"
 #include <wx/dir.h>
 
+#include <filesystem>
 #include <utility>
 
 // Static methods to load/save
@@ -400,7 +402,26 @@ ClientVersion* ClientVersion::getLatestVersion() {
 	return latest_version;
 }
 
-ClientVersion* ClientVersion::detectFromPath(const FileName& requestedPath, wxString& error) {
+namespace {
+	// OTFI files name the DAT/SPR relative to the client folder. A name that
+	// resolves outside that folder (via "..", an absolute path or a link) would
+	// make a copied workspace read files it does not contain.
+	bool StaysInsideClientFolder(const wxString& clientDirectory, const wxFileName& resource) {
+		std::error_code error;
+		const auto root = std::filesystem::weakly_canonical(PathEncoding::FromUtf8(clientDirectory.ToStdString(wxConvUTF8)), error);
+		if (error) {
+			return false;
+		}
+		const auto file = std::filesystem::weakly_canonical(PathEncoding::FromUtf8(resource.GetFullPath().ToStdString(wxConvUTF8)), error);
+		if (error) {
+			return false;
+		}
+		const auto relative = file.lexically_relative(root);
+		return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
+	}
+}
+
+bool ClientVersion::inspectPath(const FileName& requestedPath, PathMatch& match, wxString& error) {
 	// wxFileName(const wxString&) interprets a path without a trailing separator
 	// as a file name. Folder pickers return exactly that form, which previously
 	// made GetPath() drop the final directory (for example, "860"). Keep the
@@ -410,7 +431,7 @@ ClientVersion* ClientVersion::detectFromPath(const FileName& requestedPath, wxSt
 	candidatePath.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
 	if (!candidatePath.DirExists()) {
 		error = "The selected client folder does not exist or cannot be read.";
-		return nullptr;
+		return false;
 	}
 
 	const wxString clientDirectory = candidatePath.GetPath(wxPATH_GET_VOLUME | wxPATH_GET_SEPARATOR);
@@ -428,20 +449,24 @@ ClientVersion* ClientVersion::detectFromPath(const FileName& requestedPath, wxSt
 				sprites = wxFileName(clientDirectory, wxstr(node->valueAt<std::string>("sprites-file", std::string(ASSETS_NAME) + ".spr")));
 			} else {
 				error = wxString::Format("The OTML file '%s' does not contain a valid 'DatSpr' configuration.", otfi.GetFullPath());
-				return nullptr;
+				return false;
 			}
 		} catch (const std::exception& e) {
 			error = wxString::Format("Failed to parse OTML file %s: %s", otfi.GetFullPath(), wxString::FromUTF8(e.what()));
-			return nullptr;
+			return false;
 		} catch (...) {
 			error = wxString::Format("Unknown exception parsing OTML file %s", otfi.GetFullPath());
-			return nullptr;
+			return false;
 		}
 	}
 
 	if (!metadata.FileExists() || !sprites.FileExists()) {
 		error = "The selected folder does not contain a supported DAT/SPR client or OTC .otfi layout.";
-		return nullptr;
+		return false;
+	}
+	if (!StaysInsideClientFolder(clientDirectory, metadata) || !StaysInsideClientFolder(clientDirectory, sprites)) {
+		error = "The client's .otfi names DAT/SPR files outside the client folder.";
+		return false;
 	}
 
 	FileReadHandle metadataFile(nstr(metadata.GetFullPath()));
@@ -450,12 +475,12 @@ ClientVersion* ClientVersion::detectFromPath(const FileName& requestedPath, wxSt
 	uint32_t spritesSignature = 0;
 	if (!metadataFile.isOk() || !metadataFile.getU32(metadataSignature) || !spritesFile.isOk() || !spritesFile.getU32(spritesSignature)) {
 		error = "Could not read the DAT/SPR signatures from the selected client folder.";
-		return nullptr;
+		return false;
 	}
 
 	if (client_version_order.empty()) {
 		error = "NexaMap client profiles could not be loaded because clients.xml was not found. Please ensure the 'data' directory is located alongside NexaMap Editor.";
-		return nullptr;
+		return false;
 	}
 
 	std::vector<ClientVersion*> matches;
@@ -473,7 +498,7 @@ ClientVersion* ClientVersion::detectFromPath(const FileName& requestedPath, wxSt
 			metadataSignature,
 			spritesSignature
 		);
-		return nullptr;
+		return false;
 	}
 
 	ClientVersion* selected = matches.front();
@@ -485,10 +510,22 @@ ClientVersion* ClientVersion::detectFromPath(const FileName& requestedPath, wxSt
 		selected = *preferredMatch;
 	}
 
-	selected->client_path = candidatePath;
-	selected->metadata_path = metadata;
-	selected->sprites_path = sprites;
-	return selected;
+	match.version = selected;
+	match.clientPath = candidatePath;
+	match.metadataPath = metadata;
+	match.spritesPath = sprites;
+	return true;
+}
+
+ClientVersion* ClientVersion::detectFromPath(const FileName& requestedPath, wxString& error) {
+	PathMatch match;
+	if (!inspectPath(requestedPath, match, error)) {
+		return nullptr;
+	}
+	match.version->client_path = match.clientPath;
+	match.version->metadata_path = match.metadataPath;
+	match.version->sprites_path = match.spritesPath;
+	return match.version;
 }
 
 FileName ClientVersion::getDataPath() const {

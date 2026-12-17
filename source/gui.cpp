@@ -938,15 +938,17 @@ bool GUI::LoadDataFiles(wxString& error, wxArrayString& warnings) {
 		std::error_code materialPathError;
 		if (std::filesystem::is_regular_file(customMaterialsPath, materialPathError)) {
 			wxArrayString customWarnings;
-			g_materials.loadMaterials(FileName(WorkspacePath(customMaterialsPath)), error, customWarnings);
+			wxString customError;
+			if (!g_materials.loadMaterials(FileName(WorkspacePath(customMaterialsPath)), customError, customWarnings)) {
+				// The generated groups still cover every asset, so the workspace
+				// opens, but the user must learn the custom file was not applied.
+				warnings.push_back(wxString::Format("nexamap.materials.xml was not applied: %s", customError.empty() ? wxString("the file could not be read") : customError));
+			}
 			AppendActionableMaterialWarnings(warnings, customWarnings);
 		}
 		const auto started = std::chrono::steady_clock::now();
 		g_materials.buildSmartPalettes();
-		wxLogMessage("Smart palettes: %zu items, %zu for review, %lld ms.",
-			g_materials.getSmartPaletteCounts()[SmartPalette::Raw],
-			g_materials.getSmartPaletteCounts()[SmartPalette::Uncategorized],
-			static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count()));
+		wxLogMessage("Smart palettes: %zu items, %zu for review, %lld ms.", g_materials.getSmartPaletteCounts()[SmartPalette::Raw], g_materials.getSmartPaletteCounts()[SmartPalette::Uncategorized], static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count()));
 	}
 
 	g_gui.SetLoadIndeterminate("Initializing editor brushes...");
@@ -1065,7 +1067,9 @@ void GUI::CaptureWorkspaceAssetFingerprints() {
 	session->pendingAssetFingerprints.clear();
 	session->reportedAssetFingerprints.clear();
 	const auto track = [&](const std::filesystem::path& path) {
-		if (!path.empty()) session->assetFingerprints.push_back(ResourceFingerprint::Read(path));
+		if (!path.empty()) {
+			session->assetFingerprints.push_back(ResourceFingerprint::Read(path));
+		}
 	};
 	track(workspace.itemsOtbPath);
 	track(workspace.itemsXmlPath);
@@ -1078,9 +1082,15 @@ void GUI::CaptureWorkspaceAssetFingerprints() {
 }
 
 void GUI::PollWorkspaceAssetChanges() {
-	if (!getLoadedVersion() || resourceSessionUiPending || !IsRenderingEnabled()) return;
+	// Appearance-based sessions have no classic ClientVersion but still track
+	// their files, so the fingerprints decide whether there is anything to poll.
+	if (resourceSessionUiPending || !IsRenderingEnabled()) {
+		return;
+	}
 	auto session = GetActiveEditorResourceSession();
-	if (session->assetFingerprints.empty()) return;
+	if (!session || session->assetFingerprints.empty()) {
+		return;
+	}
 	std::vector<ResourceFingerprint> current;
 	for (const auto& fingerprint : session->assetFingerprints) {
 		current.push_back(ResourceFingerprint::Read(fingerprint.path));
@@ -1394,7 +1404,7 @@ bool GUI::LoadMap(const FileName& fileName) {
 		if (!warnings.empty()) {
 			wxLogMessage("Workspace loaded with %zu resource warning(s).", warnings.size());
 		}
-		return LoadMapInternal(fileName, EditorClientVersionPolicy::KeepLoaded);
+		return LoadMapInternal(fileName, EditorClientVersionPolicy::KeepLoadedWorkspace);
 	}
 	return LoadMapInternal(fileName, EditorClientVersionPolicy::DetectFromMap);
 }
@@ -1758,6 +1768,13 @@ void GUI::RefreshPalettes(Map* m, bool usedefault, bool selectBrush) {
 	if (selectBrush) {
 		SelectBrush();
 	}
+}
+
+void GUI::RefreshSmartPalettes() {
+	for (auto& palette : palettes) {
+		palette->RefreshSmartPalettes();
+	}
+	RefreshPalettes(nullptr, false, false);
 }
 
 void GUI::RefreshOtherPalettes(PaletteWindow* p) {

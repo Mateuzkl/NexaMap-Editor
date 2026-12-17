@@ -280,50 +280,76 @@ bool WorkspaceSession::restoreCompatibleClient(wxString& error, wxArrayString& w
 
 	// TFS and unknown/generic workspaces must never inherit the dedicated
 	// appearances client merely because it was used by the previous project.
-	const wxString savedClassicPath = wxstr(g_settings.getString(Config::WORKSPACE_CLIENT_ROOT));
-	if (!savedClassicPath.empty() && !ClientAssetsManifestLoader::Validate(ToFilesystemPath(savedClassicPath)).valid) {
-		if (configureClient(savedClassicPath, error, warnings, persist) && client.mode == WorkspaceClientMode::Classic) {
-			return true;
+	// Candidates are inspected without touching any ClientVersion profile or
+	// the current selection; only the folder finally chosen is configured. A
+	// folder that also holds an appearances catalog is skipped because
+	// configureClient() would select Appearances, which a TFS server cannot use.
+	const auto inspectClassic = [](const wxString& path, ClientVersion::PathMatch& match) {
+		wxString inspectError;
+		return !path.empty() && !ClientAssetsManifestLoader::Validate(ToFilesystemPath(path)).valid && ClientVersion::inspectPath(FileName(path), match, inspectError);
+	};
+	const auto sameFolder = [](const FileName& left, const FileName& right) {
+		std::error_code equivalentError;
+		return std::filesystem::equivalent(ToFilesystemPath(left.GetPath()), ToFilesystemPath(right.GetPath()), equivalentError) && !equivalentError;
+	};
+	const auto selectClassic = [&](const wxString& path) {
+		return configureClient(path, error, warnings, persist) && client.mode == WorkspaceClientMode::Classic;
+	};
+
+	// A copied workspace can carry its own client, so the workspace root and
+	// every immediate child are inspected before any installed client.
+	std::error_code iterationError;
+	std::vector<std::filesystem::path> candidates { server.rootPath };
+	for (std::filesystem::directory_iterator it(server.rootPath, std::filesystem::directory_options::skip_permission_denied, iterationError), end;
+		 !iterationError && it != end; it.increment(iterationError)) {
+		std::error_code statusError;
+		if (it->symlink_status(statusError).type() == std::filesystem::file_type::directory && !it->path().filename().string().starts_with('.')) {
+			candidates.push_back(it->path());
 		}
+	}
+	std::vector<std::pair<wxString, ClientVersion::PathMatch>> localMatches;
+	for (const auto& candidate : candidates) {
+		ClientVersion::PathMatch match;
+		const wxString path = FromFilesystemPath(candidate);
+		if (inspectClassic(path, match)) {
+			localMatches.emplace_back(path, std::move(match));
+		}
+	}
+
+	const wxString savedClassicPath = wxstr(g_settings.getString(Config::WORKSPACE_CLIENT_ROOT));
+	ClientVersion::PathMatch savedMatch;
+	const bool savedIsClassic = inspectClassic(savedClassicPath, savedMatch);
+
+	if (localMatches.size() == 1) {
+		return selectClassic(localMatches.front().first);
+	}
+	if (localMatches.size() > 1) {
+		// The saved choice settles the ambiguity only when it is one of them.
+		if (savedIsClassic) {
+			for (const auto& [path, match] : localMatches) {
+				if (sameFolder(match.clientPath, savedMatch.clientPath)) {
+					return selectClassic(path);
+				}
+			}
+		}
+		error = "Multiple compatible DAT/SPR folders were found. Select the client folder for this workspace.";
+		return false;
+	}
+
+	if (savedIsClassic && selectClassic(savedClassicPath)) {
+		return true;
 	}
 
 	ClientVersionID defaultVersionId = static_cast<ClientVersionID>(g_settings.getInteger(Config::DEFAULT_CLIENT_VERSION));
 	if (defaultVersionId == CLIENT_VERSION_NONE && ClientVersion::getLatestVersion() != nullptr) {
 		defaultVersionId = ClientVersion::getLatestVersion()->getID();
 	}
-	ClientVersion* defaultVersion = ClientVersion::get(defaultVersionId);
-	if (defaultVersion != nullptr) {
-		const FileName defaultPath = defaultVersion->getClientPath();
-		if (defaultPath.DirExists() && configureClient(defaultPath.GetFullPath(), error, warnings, persist) && client.mode == WorkspaceClientMode::Classic) {
+	if (ClientVersion* defaultVersion = ClientVersion::get(defaultVersionId)) {
+		const wxString defaultPath = defaultVersion->getClientPath().GetFullPath();
+		ClientVersion::PathMatch defaultMatch;
+		if (inspectClassic(defaultPath, defaultMatch) && selectClassic(defaultPath)) {
 			return true;
 		}
-	}
-
-	// Only inspect the workspace root and its immediate children. A copied
-	// workspace can carry its own client without relying on paths from another PC.
-	std::error_code iterationError;
-	std::vector<std::filesystem::path> candidates { server.rootPath };
-	for (std::filesystem::directory_iterator it(server.rootPath, std::filesystem::directory_options::skip_permission_denied, iterationError), end;
-		 !iterationError && it != end && candidates.size() < 64; it.increment(iterationError)) {
-		std::error_code statusError;
-		if (it->symlink_status(statusError).type() == std::filesystem::file_type::directory &&
-			!it->path().filename().string().starts_with('.')) {
-			candidates.push_back(it->path());
-		}
-	}
-	std::optional<wxString> detected;
-	for (const auto& candidate : candidates) {
-		wxString candidateError;
-		const auto path = FromFilesystemPath(candidate);
-		if (!ClientVersion::detectFromPath(FileName(path), candidateError)) continue;
-		if (detected) {
-			error = "Multiple compatible DAT/SPR folders were found. Select the client folder for this workspace.";
-			return false;
-		}
-		detected = path;
-	}
-	if (detected && configureClient(*detected, error, warnings, persist)) {
-		return true;
 	}
 
 	error = server.hasItemsOtb()
