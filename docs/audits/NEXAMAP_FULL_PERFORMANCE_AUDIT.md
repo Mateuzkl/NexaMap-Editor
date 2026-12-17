@@ -34,7 +34,7 @@ $env:NEXAMAP_DIAGNOSTICS = '1'
 & '.\NexaMap Editor.exe' --benchmark-workspace 'C:\copia-do-workspace\DBOWORLD.otbm' 100
 ```
 
-A bancada usa o carregador de workspace e o construtor normal do editor OTBM, abre e fecha o editor em cada ciclo e alterna a sessão de recursos com uma sessão vazia. O log registra tempo de abertura, fechamento e troca, Private Bytes, Working Set e contagem GDI após o fechamento. Passe um diretório absoluto que ainda não exista como argumento adicional para salvar e reabrir uma cópia e comparar a quantidade de tiles. A bancada não cria um viewport nem insere itens no mapa. Tempos de FPS, frame time, zoom, colagem, edição interativa, CPU ociosa e VRAM total exigem cenários dedicados.
+A bancada usa o carregador de workspace e o construtor normal do editor OTBM, abre e fecha o editor em cada ciclo e alterna a sessão de recursos com uma sessão vazia. O log registra tempo de abertura, fechamento e troca, Private Bytes, Working Set e contagem GDI após o fechamento. Passe um diretório absoluto que ainda não exista como argumento adicional para salvar e reabrir uma cópia e comparar a quantidade de tiles. As medições cobrem o carregador e o ciclo de vida do editor. Tempos de FPS, frame time, zoom, colagem, edição interativa, CPU ociosa e VRAM total exigem cenários dedicados.
 
 ## Medições do DBOWORLD
 
@@ -54,7 +54,9 @@ Os dois executáveis Release x64 concluíram 100 ciclos cada. O arquivo de 20.03
 | Working Set após o centésimo fechamento | 677.101.568 | 676.462.592 |
 | Handles GDI após o fechamento | 213 em todos os ciclos | 213 em todos os ciclos |
 
-A branch levou menos tempo nas cinco consultas e mais tempo na mediana de abertura e de fechamento. Os picos de abertura da referência coincidiram com carga concorrente. Nas duas versões, a memória privada cresceu cerca de 127 MiB entre o primeiro e o último fechamento. A origem desse crescimento exige medição por alocação. A diferença final de cerca de 2,4 MiB entre versões é pequena diante da variação entre amostras.
+A branch levou menos tempo nas cinco consultas e mais tempo na mediana de abertura e de fechamento nessa execução. Os picos de abertura da referência coincidiram com carga concorrente. Em uma repetição curta de cinco ciclos por versão após os builds, a mediana de abertura foi de 866,67 ms na referência e 880,20 ms na branch. A agregação e as consultas levaram 25,70 ms na referência e 52,64 ms na branch nessa repetição. O resultado da pesquisa variou entre as duas execuções.
+
+Nas duas versões, a memória privada cresceu cerca de 127 MiB entre o primeiro e o último fechamento da execução de 100 ciclos. A origem desse crescimento exige medição por alocação. A diferença final de cerca de 2,4 MiB entre versões é pequena diante da variação entre amostras.
 
 A gravação de uma cópia levou **970,25 ms**. O editor reabriu a cópia em **1.534,52 ms**, com os mesmos 1.967.901 tiles. Uma leitura independente dos nós OTBM confirmou hashes iguais dos conteúdos das 111.533 áreas de tiles, da seção de cidades e da seção de waypoints. Os XMLs de casas e spawns da cópia também tiveram os mesmos hashes SHA-256 dos originais.
 
@@ -62,7 +64,7 @@ Em um perfil portátil novo, configurei apenas a raiz do servidor. O editor enco
 
 ### Testes automatizados
 
-Passaram `server_workspace_tests`, `client_assets_manifest_tests`, `sprite_preloader_tests`, `border_learning_tests` e `palette_toolbar_tests`. A pesquisa sintética encontrou um Client ID de 32 bits entre 110.000 entradas em 34,84 ms. Essa medida cobre o filtro. A latência da interface, a renderização e a geração de miniaturas exigem uma medição separada.
+Passaram **13 testes CTest em 17,28 s**. O conjunto cobre descoberta de workspace, manifesto de assets, preloader, Border Learning, paletas, revisão e geometria de chunks, inicialização, playtest, ciclo de vida do renderer, troca de sessões e clipboard entre clientes. O teste de troca de abas precisou dos dados portáteis do editor ao lado do executável de integração. A pesquisa sintética encontrou um Client ID de 32 bits entre 110.000 entradas em 34,84 ms. Essa medida cobre o filtro. A latência da interface, a renderização e a geração de miniaturas exigem uma medição separada.
 
 `border_learning_tests` e `sprite_preloader_tests` também passaram com MSVC AddressSanitizer. O teste de paletas inclui uma faixa esparsa até `UINT32_MAX` no conjunto de integração de sessões.
 
@@ -72,3 +74,9 @@ Passaram `server_workspace_tests`, `client_assets_manifest_tests`, `sprite_prelo
 - Expandir a inferência de regras para paredes e junções, objetos compostos, portas e janelas, escadas e variações. O caminho novo chama o analisador existente para bordas e não grava regras automaticamente.
 - Validar a interface com um workspace real acima de 100.000 itens, persistir um índice de busca em disco e medir o custo da classificação assíncrona. O índice atual vive na instância da paleta.
 - Validar perfis Canary/Crystal com assets completos e medir os cenários de GPU/CPU interativos antes de afirmar ganho nessas áreas.
+
+## Limpeza e artefatos locais
+
+Foram removidos 2.214.605.314 bytes de intermediários no D: e 16.297.192 bytes da worktree temporária no C:. Após a limpeza, o D: tinha 255.098.109.952 bytes livres e o C: tinha 68.761.886.720 bytes livres. Os totais removidos são a soma dos tamanhos inventariados, independentemente da atividade concorrente em disco.
+
+O executável Release x64 ficou em `D:\NexaMap-Audit-20261216\NexaMap Editor.exe` com 17.170.944 bytes e formato PE32+ verificado. A pasta `D:\NexaMap-Audit-20261216\evidence` tem 89.380 bytes de evidências finais, incluindo o CSV com os 200 ciclos, os logs dos testes e o inventário da limpeza. Os arquivos de mapa e de assets originais tiveram seus hashes conferidos novamente após a limpeza.
