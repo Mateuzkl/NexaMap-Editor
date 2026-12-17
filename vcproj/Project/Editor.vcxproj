@@ -624,11 +624,13 @@
     <ClCompile Include="..\..\source\procedural_map_apply.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <IncludeInUnityFile>false</IncludeInUnityFile>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\..\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <ClInclude Include="..\..\source\procedural_map_apply.h" />
     <ClCompile Include="..\..\source\mcp\mcp_tools_procedural.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <IncludeInUnityFile>false</IncludeInUnityFile>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\..\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <ClInclude Include="..\..\source\mcp\mcp_tools_procedural.h" />
     <!-- Procedural generator core (rme-procedural-generator, C++23) and its NexaMap bridge. -->
