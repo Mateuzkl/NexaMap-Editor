@@ -116,14 +116,9 @@ bool WallBrush::parseWallItems(pugi::xml_node childNode, uint32_t alignment, wxA
 				warnings.push_back("Ground item " + std::to_string(id) + " cannot be used as a wall opening.");
 				continue;
 			}
-			it.isWall = true;
-			it.brush = this;
-			it.isBrushDoor = true;
-			it.wall_hate_me = subChildNode.attribute("hate").as_bool();
-			it.isOpen = isOpen;
-			it.isLocked = isLocked;
-			it.border_alignment = ::BorderType(alignment);
 
+			// Resolve the door type before touching the ItemType: an unknown
+			// type must leave the item exactly as it was.
 			DoorType dt;
 			dt.locked = isLocked;
 
@@ -154,8 +149,16 @@ bool WallBrush::parseWallItems(pugi::xml_node childNode, uint32_t alignment, wxA
 				all_doors = true;
 			} else {
 				warnings.push_back("Unknown door type '" + wxstr(type) + "'\n");
-				break;
+				continue;
 			}
+
+			it.isWall = true;
+			it.brush = this;
+			it.isBrushDoor = true;
+			it.wall_hate_me = subChildNode.attribute("hate").as_bool();
+			it.isOpen = isOpen;
+			it.isLocked = isLocked;
+			it.border_alignment = ::BorderType(alignment);
 
 			dt.id = id;
 

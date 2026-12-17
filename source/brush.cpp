@@ -94,6 +94,80 @@ void Brushes::init() {
 	CarpetBrush::init();
 }
 
+namespace {
+	// Brush-owned ItemType state written by the brush loaders. A rejected load
+	// restores it so no item keeps flags from a brush that was not accepted.
+	struct ItemBrushState {
+		ItemType* item;
+		Brush* brush;
+		Brush* doodadBrush;
+		ItemGroup_t group;
+		uint32_t groundEquivalent;
+		uint32_t borderGroup;
+		BorderType borderAlignment;
+		bool hasEquivalent;
+		bool wallHateMe;
+		bool alwaysOnBottom;
+		bool isBorder;
+		bool isOptionalBorder;
+		bool isWall;
+		bool isBrushDoor;
+		bool isOpen;
+		bool isLocked;
+		bool isTable;
+		bool isCarpet;
+	};
+
+	std::vector<ItemBrushState> CaptureReferencedItems(pugi::xml_node node) {
+		std::vector<ItemBrushState> states;
+		std::unordered_set<uint32_t> seen;
+		std::vector<pugi::xml_node> pending { node };
+		while (!pending.empty()) {
+			const pugi::xml_node current = pending.back();
+			pending.pop_back();
+			for (const pugi::xml_attribute attribute : current.attributes()) {
+				const long long value = attribute.as_llong(0);
+				if (value <= 0 || value > std::numeric_limits<uint32_t>::max()) {
+					continue;
+				}
+				const uint32_t id = static_cast<uint32_t>(value);
+				if (!g_items.typeExists(id) || !seen.insert(id).second) {
+					continue;
+				}
+				ItemType& item = g_items[id];
+				states.push_back({ &item, item.brush, item.doodad_brush, item.group, item.ground_equivalent, item.border_group, item.border_alignment, item.has_equivalent, item.wall_hate_me, item.alwaysOnBottom, item.isBorder, item.isOptionalBorder, item.isWall, item.isBrushDoor, item.isOpen, item.isLocked, item.isTable, item.isCarpet });
+			}
+			for (pugi::xml_node child = current.first_child(); child; child = child.next_sibling()) {
+				pending.push_back(child);
+			}
+		}
+		return states;
+	}
+
+	void RestoreReferencedItems(const std::vector<ItemBrushState>& states) {
+		for (const ItemBrushState& state : states) {
+			ItemType& item = *state.item;
+			item.brush = state.brush;
+			item.doodad_brush = state.doodadBrush;
+			item.group = state.group;
+			item.ground_equivalent = state.groundEquivalent;
+			item.border_group = state.borderGroup;
+			item.border_alignment = state.borderAlignment;
+			item.has_equivalent = state.hasEquivalent;
+			item.wall_hate_me = state.wallHateMe;
+			item.alwaysOnBottom = state.alwaysOnBottom;
+			item.isBorder = state.isBorder;
+			item.isOptionalBorder = state.isOptionalBorder;
+			item.isWall = state.isWall;
+			item.isBrushDoor = state.isBrushDoor;
+			item.isOpen = state.isOpen;
+			item.isLocked = state.isLocked;
+			item.isTable = state.isTable;
+			item.isCarpet = state.isCarpet;
+		}
+	}
+}
+
 bool Brushes::unserializeBrush(pugi::xml_node node, wxArrayString& warnings) {
 	pugi::xml_attribute attribute;
 	if (!(attribute = node.attribute("name"))) {
@@ -147,6 +221,7 @@ bool Brushes::unserializeBrush(pugi::xml_node node, wxArrayString& warnings) {
 	}
 
 	wxArrayString subWarnings;
+	const std::vector<ItemBrushState> referencedItems = CaptureReferencedItems(node);
 	const bool loaded = brush->load(node, subWarnings);
 
 	if (!subWarnings.empty()) {
@@ -155,6 +230,7 @@ bool Brushes::unserializeBrush(pugi::xml_node node, wxArrayString& warnings) {
 	}
 
 	if (!loaded) {
+		RestoreReferencedItems(referencedItems);
 		if (newBrush) {
 			g_items.forEachItemType([brush](ItemType& item) {
 				if (item.brush == brush) {
