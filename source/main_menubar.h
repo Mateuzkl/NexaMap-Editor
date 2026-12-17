@@ -199,6 +199,7 @@ namespace MenuBar {
 		MAP_DIAGNOSTICS,
 		SHOW_CONTAINER_PREVIEW,
 		WHOLE_MAP_MIGRATION,
+		MAP_REPAIR_860_WATER,
 	};
 }
 
@@ -313,6 +314,7 @@ public:
 	void OnMapCleanHouseItems(wxCommandEvent& event);
 	void OnMapClearActionUniqueIds(wxCommandEvent& event);
 	void OnMapCleanup(wxCommandEvent& event);
+	void OnMapRepair860Water(wxCommandEvent& event);
 	void OnMapProperties(wxCommandEvent& event);
 	void OnMultiplayerHost(wxCommandEvent& event);
 	void OnMultiplayerJoin(wxCommandEvent& event);

@@ -50,6 +50,9 @@
 #include "hotkey_manager.h"
 #include "quick_command_palette.h"
 
+#include <array>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <unordered_set>
 
@@ -58,6 +61,7 @@
 #include <wx/file.h>
 #include <wx/filedlg.h>
 #include <wx/textctrl.h>
+#include <wx/utils.h>
 #include <wx/weakref.h>
 
 #include "editor.h"
@@ -162,6 +166,7 @@ MainMenuBar::MainMenuBar(MainFrame* frame) :
 	MAKE_ACTION(MAP_REMOVE_UNREACHABLE_TILES, wxITEM_NORMAL, OnMapRemoveUnreachable);
 	MAKE_ACTION(MAP_REMOVE_EMPTY_SPAWNS, wxITEM_NORMAL, OnMapRemoveEmptySpawns);
 	MAKE_ACTION(MAP_CLEANUP, wxITEM_NORMAL, OnMapCleanup);
+	MAKE_ACTION(MAP_REPAIR_860_WATER, wxITEM_NORMAL, OnMapRepair860Water);
 	MAKE_ACTION(MAP_CLEAN_HOUSE_ITEMS, wxITEM_NORMAL, OnMapCleanHouseItems);
 	MAKE_ACTION(MAP_CLEAR_ACTION_UNIQUE_IDS, wxITEM_NORMAL, OnMapClearActionUniqueIds);
 	MAKE_ACTION(MAP_PROPERTIES, wxITEM_NORMAL, OnMapProperties);
@@ -512,6 +517,7 @@ void MainMenuBar::Update() {
 	EnableItem(EDIT_TOWNS, has_map && (!this_session || live->canEdit()));
 
 	EnableItem(MAP_CLEANUP, is_local);
+	EnableItem(MAP_REPAIR_860_WATER, is_local);
 	EnableItem(MAP_PROPERTIES, is_local);
 	EnableItem(MAP_STATISTICS, is_local);
 	EnableItem(MAP_DIAGNOSTICS, is_local);
@@ -2380,6 +2386,161 @@ void MainMenuBar::OnMapDiagnostics(wxCommandEvent& WXUNUSED(event)) {
 
 	MapDiagnosticsWindow diagnostics(frame, g_gui.GetCurrentMap());
 	diagnostics.ShowModal();
+}
+
+namespace {
+	constexpr uint32_t firstSeaGround = 4597;
+	constexpr uint32_t lastSeaGround = 4602;
+	constexpr uint32_t reservedWaterSprite = 4653;
+
+	const std::array<Position, 4> waterNeighbors = {
+		Position(-1, 0, 0), Position(1, 0, 0), Position(0, -1, 0), Position(0, 1, 0)
+	};
+
+	bool IsRegularSea(const Item* ground) {
+		if (!ground) {
+			return false;
+		}
+		const auto id = ground->getID();
+		return (id >= firstSeaGround && id <= lastSeaGround) || (id >= 4609 && id <= 4614);
+	}
+
+	bool IsWaterRepairCandidate(const Tile& tile) {
+		if (tile.ground) {
+			const auto id = tile.ground->getID();
+			return (id == 4654 || id == 4655) &&
+				tile.ground->getActionID() == 0 && tile.ground->getUniqueID() == 0;
+		}
+		const auto reserved = std::find_if(tile.items.begin(), tile.items.end(), [](const Item* item) {
+			return item->getID() == reservedWaterSprite;
+		});
+		return reserved != tile.items.end() && (*reserved)->getAttributes().empty() &&
+			std::none_of(std::next(reserved), tile.items.end(), [](const Item* item) {
+				return item->getID() == reservedWaterSprite;
+			});
+	}
+
+	uint32_t WaterVariant(const Position& position) {
+		const auto hash = (static_cast<uint32_t>(position.x) * 73856093u) ^
+			(static_cast<uint32_t>(position.y) * 19349663u) ^ (static_cast<uint32_t>(position.z) * 83492791u);
+		return firstSeaGround + hash % (lastSeaGround - firstSeaGround + 1);
+	}
+}
+
+void MainMenuBar::OnMapRepair860Water(wxCommandEvent& WXUNUSED(event)) {
+	Editor* editor = g_gui.GetCurrentEditor();
+	if (auto* live = MultiplayerSession::current(); !editor || (live && &live->getEditor() == editor)) {
+		return;
+	}
+	const auto version = g_gui.GetCurrentVersionID();
+	if (version != CLIENT_VERSION_860 && version != CLIENT_VERSION_860_OLD) {
+		g_gui.PopupDialog("Repair 8.60 Water", "Open an 8.60 map with the Mateuz item catalog.", wxOK);
+		return;
+	}
+	// Classic workspaces report ServerID even when Mateuz provides a 1:1 OTB.
+	const ItemType& reservedType = g_items.getItemType(reservedWaterSprite);
+	if (reservedType.clientID != reservedWaterSprite || reservedType.isGroundTile()) {
+		g_gui.PopupDialog("Repair 8.60 Water", "The loaded item catalog lacks the 8.60 reserved water sprite.", wxOK);
+		return;
+	}
+	const auto isIdentityGround = [](uint32_t id) {
+		const ItemType& type = g_items.getItemType(id);
+		return type.clientID == id && type.isGroundTile();
+	};
+	for (const auto& [first, last] : { std::pair { firstSeaGround, lastSeaGround }, std::pair { 4609u, 4614u }, std::pair { 4654u, 4655u } }) {
+		for (auto id = first; id <= last; ++id) {
+			if (!isIdentityGround(id)) {
+				g_gui.PopupDialog("Repair 8.60 Water", "The loaded item catalog lacks the 8.60 water grounds.", wxOK);
+				return;
+			}
+		}
+	}
+
+	Map& map = editor->map;
+	std::map<Position, bool> candidates;
+	std::vector<Position> connected;
+	{
+		wxBusyCursor busy;
+		for (auto it = map.begin(); it != map.end(); ++it) {
+			Tile* tile = (*it)->get();
+			if (!IsWaterRepairCandidate(*tile)) {
+				continue;
+			}
+			const auto position = tile->getPosition();
+			const bool touchesSea = std::any_of(waterNeighbors.begin(), waterNeighbors.end(), [&](const Position& offset) {
+				const auto neighbor = position + offset;
+				const Tile* adjacent = neighbor.isValid() ? map.getTile(neighbor) : nullptr;
+				return adjacent && IsRegularSea(adjacent->ground);
+			});
+			candidates.emplace(position, touchesSea);
+			if (touchesSea) {
+				connected.push_back(position);
+			}
+		}
+		// A cluster can reach ordinary sea through other broken tiles.
+		for (size_t index = 0; index < connected.size(); ++index) {
+			const auto position = connected[index];
+			for (const auto& offset : waterNeighbors) {
+				auto next = candidates.find(position + offset);
+				if (next != candidates.end() && !next->second) {
+					next->second = true;
+					connected.push_back(next->first);
+				}
+			}
+		}
+	}
+
+	wxString preview;
+	preview << connected.size() << " connected tile(s) to repair. "
+			<< candidates.size() - connected.size() << " isolated tile(s) left for review.";
+	if (connected.empty()) {
+		g_gui.PopupDialog("Repair 8.60 Water", preview, wxOK);
+		return;
+	}
+	preview << "\n\nApply this change? You can undo it. Use Save As to keep a separate map file.";
+	if (g_gui.PopupDialog("Repair 8.60 Water", preview, wxYES | wxNO | wxNO_DEFAULT) != wxID_YES) {
+		return;
+	}
+
+	if (g_gui.GetCurrentEditor() != editor) {
+		return;
+	}
+	const auto stillCandidate = [&](const Position& position) {
+		const Tile* tile = map.getTile(position);
+		return tile && IsWaterRepairCandidate(*tile);
+	};
+	if (!std::all_of(connected.begin(), connected.end(), stillCandidate)) {
+		g_gui.PopupDialog("Repair 8.60 Water", "The map changed. Scan again before applying the repair.", wxOK);
+		return;
+	}
+
+	auto action = std::unique_ptr<Action>(editor->actionQueue->createAction(ACTION_REPLACE_ITEMS));
+	for (const auto& position : connected) {
+		// The copy shares TileLocation, which owns spawn counts and house exits.
+		auto tile = std::unique_ptr<Tile>(map.getTile(position)->deepCopy(map));
+		const auto id = WaterVariant(position);
+		if (tile->ground) {
+			tile->ground->setID(id);
+		} else {
+			const auto reserved = std::find_if(tile->items.begin(), tile->items.end(), [](const Item* item) {
+				return item->getID() == reservedWaterSprite;
+			});
+			delete *reserved;
+			tile->items.erase(reserved);
+			tile->ground = Item::Create(id);
+		}
+		action->addChange(new Change(tile.release()));
+	}
+
+	auto batch = std::unique_ptr<BatchAction>(editor->actionQueue->createBatch(ACTION_REPLACE_ITEMS));
+	batch->addAction(action.release());
+	const auto memoryLimit = static_cast<uint64_t>(std::max(0, g_settings.getInteger(Config::UNDO_MEM_SIZE))) * 1024 * 1024;
+	if (g_settings.getInteger(Config::UNDO_SIZE) <= 0 || batch->memsize() > memoryLimit) {
+		g_gui.PopupDialog("Repair 8.60 Water", "Increase the undo history limits in Preferences to apply this repair.", wxOK);
+		return;
+	}
+	editor->actionQueue->addBatch(batch.release());
+	g_gui.RefreshView();
 }
 
 void MainMenuBar::OnMapCleanup(wxCommandEvent& WXUNUSED(event)) {
