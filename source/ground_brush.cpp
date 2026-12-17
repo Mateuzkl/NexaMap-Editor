@@ -206,7 +206,7 @@ bool GroundBrush::parseBorderSpecificCases(pugi::xml_node childNode, BorderBlock
 							continue;
 						}
 
-						int32_t match_itemid = attribute.as_int();
+						const uint32_t match_itemid = xmlAttributeAsUint32(attribute);
 						if (!specificCaseBlock) {
 							specificCaseBlock = newd SpecificCaseBlock();
 						}
@@ -233,7 +233,7 @@ bool GroundBrush::parseBorderSpecificCases(pugi::xml_node childNode, BorderBlock
 							continue;
 						}
 
-						const int32_t with_id = attribute.as_int();
+						const uint32_t with_id = xmlAttributeAsUint32(attribute);
 						auto itt = g_brushes.borders.find(border_id);
 						if (itt == g_brushes.borders.end()) {
 							warnings.push_back("Unknown border id in specific case match block " + std::to_string(border_id));
@@ -261,12 +261,12 @@ bool GroundBrush::parseBorderSpecificCases(pugi::xml_node childNode, BorderBlock
 							continue;
 						}
 
-						const int32_t to_replace_id = attribute.as_int();
+						const uint32_t to_replace_id = xmlAttributeAsUint32(attribute);
 						if (!(attribute = actionChild.attribute("with"))) {
 							continue;
 						}
 
-						const int32_t with_id = attribute.as_int();
+						const uint32_t with_id = xmlAttributeAsUint32(attribute);
 						ItemType& it = g_items[with_id];
 						if (it.id == 0) {
 							warnings.push_back("Unknown replacement item id " + std::to_string(with_id) + " in border specific case.");

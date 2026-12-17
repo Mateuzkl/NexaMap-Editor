@@ -62,6 +62,6 @@ public:
 // Container/Teleport/Door/Depot (or other specialized item) with the wrong
 // runtime type. Container contents are retained when possible and otherwise
 // returned to the caller for promotion into the owning item vector.
-[[nodiscard]] bool ReplaceItemPreservingState(Item*& item, uint16_t targetServerId, ItemVector& promotedContents);
+[[nodiscard]] bool ReplaceItemPreservingState(Item*& item, uint32_t targetServerId, ItemVector& promotedContents);
 
 #endif

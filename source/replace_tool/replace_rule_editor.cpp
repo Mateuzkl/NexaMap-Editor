@@ -129,10 +129,10 @@ std::optional<ServerItemId> ReplaceRuleEditor::ParseDragPayload(std::string_view
 	payload.remove_prefix(DragPayloadPrefix.size());
 	uint32_t value = 0;
 	const auto [end, error] = std::from_chars(payload.data(), payload.data() + payload.size(), value);
-	if (error != std::errc() || end != payload.data() + payload.size() || value == 0 || value > std::numeric_limits<uint16_t>::max()) {
+	if (error != std::errc() || end != payload.data() + payload.size() || value == 0) {
 		return std::nullopt;
 	}
-	return ServerItemId(static_cast<uint16_t>(value));
+	return ServerItemId(value);
 }
 
 void ReplaceRuleEditor::DistributeProbabilities(size_t ruleIndex) {

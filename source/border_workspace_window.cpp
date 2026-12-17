@@ -6,7 +6,10 @@
 
 #include "border_workspace_window.h"
 
+#include "xml_attribute.h"
+
 #include <algorithm>
+#include <charconv>
 #include <limits>
 #include <utility>
 
@@ -25,6 +28,8 @@
 #include <wx/splitter.h>
 #include <wx/statbox.h>
 #include <wx/statline.h>
+#include <wx/textctrl.h>
+#include <wx/valtext.h>
 #include <wx/stattext.h>
 #include <wx/tglbtn.h>
 
@@ -334,7 +339,7 @@ void BorderWorkspaceWindow::BuildLayout() {
 	selectedBox->Add(selectedEdgeLabel_, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(7));
 	auto* selectedRow = newd wxBoxSizer(wxHORIZONTAL);
 	selectedItemPreview_ = newd DCButton(selectedBox->GetStaticBox(), wxID_ANY, wxDefaultPosition, DC_BTN_NORMAL, RENDER_SIZE_32x32, 0);
-	selectedItemCtrl_ = newd wxSpinCtrl(selectedBox->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, 65535, 0);
+	selectedItemCtrl_ = newd wxTextCtrl(selectedBox->GetStaticBox(), wxID_ANY, "0", wxDefaultPosition, wxDefaultSize, 0, wxTextValidator(wxFILTER_DIGITS));
 	selectedRow->Add(selectedItemPreview_, 0, wxRIGHT, FromDIP(6));
 	selectedRow->Add(selectedItemCtrl_, 1, wxALIGN_CENTER_VERTICAL);
 	selectedBox->Add(selectedRow, 0, wxEXPAND | wxALL, FromDIP(7));
@@ -439,7 +444,7 @@ void BorderWorkspaceWindow::BindEvents() {
 		wxEVT_BUTTON, [this](wxCommandEvent&) { ApplySelectedItem(); }, wxID_APPLY
 	);
 	Bind(
-		wxEVT_BUTTON, [this](wxCommandEvent&) { selectedItemCtrl_->SetValue(0); ApplySelectedItem(); }, wxID_CLEAR
+		wxEVT_BUTTON, [this](wxCommandEvent&) { SetSelectedItemId(0); ApplySelectedItem(); }, wxID_CLEAR
 	);
 	Bind(
 		wxEVT_BUTTON, [this](wxCommandEvent&) { SaveCurrentBorder(); }, wxID_SAVE
@@ -480,8 +485,7 @@ void BorderWorkspaceWindow::BindEvents() {
 	groupCtrl_->Bind(wxEVT_SPINCTRL, [this](wxCommandEvent&) { MarkDirty(); });
 	groupCtrl_->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { MarkDirty(); });
 	typeChoice_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { MarkDirty(); });
-	selectedItemCtrl_->Bind(wxEVT_SPINCTRL, [this](wxCommandEvent&) { selectedItemPreview_->SetSprite(ItemSpriteId(selectedItemCtrl_->GetValue())); });
-	selectedItemCtrl_->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { selectedItemPreview_->SetSprite(ItemSpriteId(selectedItemCtrl_->GetValue())); });
+	selectedItemCtrl_->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { uint32_t itemId = 0; selectedItemPreview_->SetSprite(ReadSelectedItemId(itemId) ? ItemSpriteId(itemId) : 0); });
 }
 
 void BorderWorkspaceWindow::LoadDefaultMaterialsFile() {
@@ -725,7 +729,7 @@ void BorderWorkspaceWindow::RebuildItemIndex() {
 	itemIndex_.clear();
 	for (int recordIndex = 0; recordIndex < static_cast<int>(records_.size()); ++recordIndex) {
 		for (int slot = 0; slot < 12; ++slot) {
-			const int itemId = records_[recordIndex].items[slot];
+			const uint32_t itemId = records_[recordIndex].items[slot];
 			if (itemId > 0) {
 				itemIndex_[itemId].push_back({ recordIndex, slot });
 			}
@@ -778,7 +782,7 @@ bool BorderWorkspaceWindow::ScanMaterialsFile(const wxString& path, std::set<wxS
 			for (pugi::xml_node item = child.child("borderitem"); item; item = item.next_sibling("borderitem")) {
 				const int edge = EdgeIndex(wxString::FromUTF8(item.attribute("edge").as_string()));
 				if (edge >= 0) {
-					record.items[edge] = item.attribute("item").as_int();
+					record.items[edge] = xmlAttributeAsUint32(item.attribute("item"));
 				}
 			}
 			records_.push_back(record);
@@ -884,7 +888,7 @@ void BorderWorkspaceWindow::RefreshWorkspace() {
 			slotLabels_[i]->SetLabel("empty");
 		}
 		selectedEdgeLabel_->SetLabel("Edge: -");
-		selectedItemCtrl_->SetValue(0);
+		SetSelectedItemId(0);
 		selectedItemPreview_->SetSprite(0);
 		RefreshButtons();
 		return;
@@ -904,11 +908,11 @@ void BorderWorkspaceWindow::RefreshSlot(int slot) {
 	if (currentRecord_ < 0 || slot < 0 || slot >= 12) {
 		return;
 	}
-	const int itemId = records_[currentRecord_].items[slot];
-	const int spriteId = ItemSpriteId(itemId);
+	const uint32_t itemId = records_[currentRecord_].items[slot];
+	const uint32_t spriteId = ItemSpriteId(itemId);
 	slotButtons_[slot]->SetSprite(spriteId);
 	previewButtons_[slot]->SetSprite(spriteId);
-	slotLabels_[slot]->SetLabel(itemId > 0 ? wxString::Format("%d", itemId) : wxString("empty"));
+	slotLabels_[slot]->SetLabel(itemId > 0 ? wxString::Format("%u", itemId) : wxString("empty"));
 }
 
 void BorderWorkspaceWindow::RefreshButtons() {
@@ -932,8 +936,8 @@ void BorderWorkspaceWindow::SelectSlot(int slot) {
 		previewButtons_[i]->SetValue(i == slot);
 	}
 	selectedEdgeLabel_->SetLabel(wxString::Format("Edge: %s (%s)", EdgeLabel(slot), EdgeName(slot)));
-	const int itemId = records_[currentRecord_].items[slot];
-	selectedItemCtrl_->SetValue(itemId);
+	const uint32_t itemId = records_[currentRecord_].items[slot];
+	SetSelectedItemId(itemId);
 	selectedItemPreview_->SetSprite(ItemSpriteId(itemId));
 }
 
@@ -949,9 +953,13 @@ void BorderWorkspaceWindow::ApplySelectedItem() {
 	if (currentRecord_ < 0) {
 		return;
 	}
-	const int itemId = selectedItemCtrl_->GetValue();
+	uint32_t itemId = 0;
+	if (!ReadSelectedItemId(itemId)) {
+		wxMessageBox(wxString::Format("\"%s\" is not an item ID between 0 and %u.", selectedItemCtrl_->GetValue(), std::numeric_limits<uint32_t>::max()), "Border Workspace", wxOK | wxICON_WARNING, this);
+		return;
+	}
 	if (itemId > 0 && !g_items.typeExists(itemId)) {
-		wxMessageBox(wxString::Format("Item ID %d is not valid for the loaded client.", itemId), "Border Workspace", wxOK | wxICON_WARNING, this);
+		wxMessageBox(wxString::Format("Item ID %u is not valid for the loaded client.", itemId), "Border Workspace", wxOK | wxICON_WARNING, this);
 		return;
 	}
 	records_[currentRecord_].items[selectedSlot_] = itemId;
@@ -966,7 +974,7 @@ void BorderWorkspaceWindow::PickSelectedItem() {
 	FindItemDialog dialog(this, "Pick border item");
 	dialog.setSearchMode(FindItemDialog::ServerIDs);
 	if (dialog.ShowModal() == wxID_OK && dialog.getResultID() > 0) {
-		selectedItemCtrl_->SetValue(dialog.getResultID());
+		SetSelectedItemId(dialog.getResultID());
 		ApplySelectedItem();
 	}
 }
@@ -1043,7 +1051,7 @@ bool BorderWorkspaceWindow::SaveCurrentBorder() {
 		item = next;
 	}
 	for (int i = 0; i < 12; ++i) {
-		if (record.items[i] <= 0) {
+		if (record.items[i] == 0) {
 			continue;
 		}
 		pugi::xml_node item = border.append_child("borderitem");
@@ -1184,9 +1192,28 @@ const char* BorderWorkspaceWindow::EdgeLabel(int index) {
 	return kEdgeLabels[index];
 }
 
-int BorderWorkspaceWindow::ItemSpriteId(int itemId) {
-	if (itemId <= 0 || itemId > std::numeric_limits<uint16_t>::max() || !g_items.typeExists(itemId)) {
+uint32_t BorderWorkspaceWindow::ItemSpriteId(uint32_t itemId) {
+	if (itemId == 0 || !g_items.typeExists(itemId)) {
 		return 0;
 	}
-	return g_items[static_cast<uint16_t>(itemId)].clientID;
+	return g_items[itemId].clientID;
+}
+
+bool BorderWorkspaceWindow::ReadSelectedItemId(uint32_t& itemId) const {
+	const std::string text = selectedItemCtrl_->GetValue().Trim().Trim(false).ToStdString();
+	if (text.empty()) {
+		itemId = 0;
+		return true;
+	}
+	uint32_t value = 0;
+	const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+	if (error != std::errc() || end != text.data() + text.size()) {
+		return false;
+	}
+	itemId = value;
+	return true;
+}
+
+void BorderWorkspaceWindow::SetSelectedItemId(uint32_t itemId) {
+	selectedItemCtrl_->ChangeValue(wxString::Format("%u", itemId));
 }

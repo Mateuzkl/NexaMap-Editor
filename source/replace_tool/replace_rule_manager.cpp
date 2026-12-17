@@ -101,6 +101,18 @@ namespace {
 		return true;
 	}
 
+	bool ReadUInt32(const nlohmann::json& value, uint32_t& output) {
+		if (!value.is_number_unsigned()) {
+			return false;
+		}
+		const uint64_t raw = value.get<uint64_t>();
+		if (raw > std::numeric_limits<uint32_t>::max()) {
+			return false;
+		}
+		output = static_cast<uint32_t>(raw);
+		return true;
+	}
+
 	std::optional<RuleSet> FromJson(const nlohmann::json& document, std::string& error) {
 		if (!document.is_object() || document.value("schemaVersion", 0) != RuleSetSchemaVersion || !document.contains("name") || !document["name"].is_string() || !document.contains("rules") || !document["rules"].is_array()) {
 			error = "Malformed or unsupported replacement rule document.";
@@ -115,8 +127,8 @@ namespace {
 				return std::nullopt;
 			}
 
-			uint16_t sourceServerId = 0;
-			if (!ReadUInt16(ruleJson["sourceServerId"], sourceServerId)) {
+			uint32_t sourceServerId = 0;
+			if (!ReadUInt32(ruleJson["sourceServerId"], sourceServerId)) {
 				error = "Replacement source ServerID is invalid.";
 				return std::nullopt;
 			}
@@ -139,8 +151,8 @@ namespace {
 				if (type == "trash") {
 					rule.targets.push_back(ReplacementTarget::ForTrash(probability));
 				} else if (type == "item" && targetJson.contains("serverId")) {
-					uint16_t targetServerId = 0;
-					if (!ReadUInt16(targetJson["serverId"], targetServerId)) {
+					uint32_t targetServerId = 0;
+					if (!ReadUInt32(targetJson["serverId"], targetServerId)) {
 						error = "Replacement target ServerID is invalid.";
 						return std::nullopt;
 					}

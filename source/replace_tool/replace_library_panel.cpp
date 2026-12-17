@@ -48,7 +48,7 @@ ReplaceLibraryPanel::~ReplaceLibraryPanel() {
 
 void ReplaceLibraryPanel::Reload() {
 	std::vector<ReplaceLibraryItem> items;
-	std::unordered_map<uint16_t, ReplaceLibraryItem> clientItems;
+	std::unordered_map<uint32_t, ReplaceLibraryItem> clientItems;
 	std::unordered_map<Brush*, std::vector<ReplaceLibraryItem>> relatedByBrush;
 	items.reserve(g_items.getMaxID());
 	for (uint32_t id = 1; id <= g_items.getMaxID(); ++id) {
@@ -84,10 +84,10 @@ void ReplaceLibraryPanel::Reload() {
 			continue;
 		}
 		const int64_t lookClientId = brush->getLookID();
-		if (lookClientId <= 0 || lookClientId > std::numeric_limits<uint16_t>::max()) {
+		if (lookClientId <= 0 || lookClientId > std::numeric_limits<uint32_t>::max()) {
 			continue;
 		}
-		const auto lookIterator = clientItems.find(static_cast<uint16_t>(lookClientId));
+		const auto lookIterator = clientItems.find(static_cast<uint32_t>(lookClientId));
 		if (lookIterator == clientItems.end()) {
 			continue;
 		}

@@ -42,7 +42,7 @@ bool TableBrush::load(pugi::xml_node node, wxArrayString& warnings) {
 	}
 
 	if (look_id == 0) {
-		look_id = xmlAttributeAsUint16(node.attribute("lookid"));
+		look_id = xmlAttributeAsUint32(node.attribute("lookid"));
 	}
 
 	for (pugi::xml_node childNode = node.first_child(); childNode; childNode = childNode.next_sibling()) {
@@ -139,7 +139,7 @@ void TableBrush::draw(BaseMap* map, Tile* tile, void* parameter) {
 		return;
 	}
 	int chance = random(1, tn.total_chance);
-	uint16_t type = 0;
+	uint32_t type = 0;
 
 	for (std::vector<TableType>::const_iterator table_iter = tn.items.begin(); table_iter != tn.items.end(); ++table_iter) {
 		if (chance <= table_iter->chance) {

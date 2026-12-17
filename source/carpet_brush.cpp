@@ -80,7 +80,7 @@ bool CarpetBrush::load(pugi::xml_node node, wxArrayString& warnings) {
 				continue;
 			}
 
-			const int32_t id = attribute.as_int();
+			const uint32_t id = xmlAttributeAsUint32(attribute);
 			if (!(attribute = subChildNode.attribute("chance"))) {
 				warnings.push_back("Could not read chance tag of item node\n");
 				continue;

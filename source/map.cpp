@@ -123,12 +123,13 @@ bool Map::convert(const ConversionMap& rm, bool showdialog) {
 		// id_list try MTM conversion
 		id_list.clear();
 
-		if (tile->ground) {
-			id_list.push_back(tile->ground->getID());
+		// Legacy conversion tables only describe 16-bit item IDs.
+		if (tile->ground && tile->ground->getID() <= std::numeric_limits<uint16_t>::max()) {
+			id_list.push_back(static_cast<uint16_t>(tile->ground->getID()));
 		}
 		for (ItemVector::const_iterator item_iter = tile->items.begin(); item_iter != tile->items.end(); ++item_iter) {
-			if ((*item_iter)->isBorder()) {
-				id_list.push_back((*item_iter)->getID());
+			if ((*item_iter)->isBorder() && (*item_iter)->getID() <= std::numeric_limits<uint16_t>::max()) {
+				id_list.push_back(static_cast<uint16_t>((*item_iter)->getID()));
 			}
 		}
 
@@ -178,7 +179,8 @@ bool Map::convert(const ConversionMap& rm, bool showdialog) {
 		}
 
 		if (tile->ground) {
-			auto cfstm = rm.stm.find(tile->ground->getID());
+			const uint32_t groundId = tile->ground->getID();
+			auto cfstm = groundId <= std::numeric_limits<uint16_t>::max() ? rm.stm.find(static_cast<uint16_t>(groundId)) : rm.stm.end();
 			if (cfstm != rm.stm.end()) {
 				tile->markRenderChunkChanged();
 				uint16_t aid = tile->ground->getActionID();
@@ -205,8 +207,9 @@ bool Map::convert(const ConversionMap& rm, bool showdialog) {
 		}
 
 		for (auto replace_item_iter = tile->items.begin() + inserted_items; replace_item_iter != tile->items.end();) {
-			uint16_t id = (*replace_item_iter)->getID();
-			auto cf = rm.stm.find(id);
+			const uint32_t id = (*replace_item_iter)->getID();
+			// Legacy conversion tables only describe 16-bit item IDs.
+			auto cf = id <= std::numeric_limits<uint16_t>::max() ? rm.stm.find(static_cast<uint16_t>(id)) : rm.stm.end();
 			if (cf != rm.stm.end()) {
 				tile->markRenderChunkChanged();
 				// uint16_t aid = (*replace_item_iter)->getActionID();

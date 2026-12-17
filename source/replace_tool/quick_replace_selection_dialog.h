@@ -50,7 +50,7 @@ private:
 	PositionVector selectedPositions_;
 	std::vector<QuickReplaceCandidate> candidates_;
 	QuickReplaceCandidateKey sourceKey_;
-	uint16_t targetId_ = 0;
+	uint32_t targetId_ = 0;
 	QuickReplaceCategory targetCategory_ = QuickReplaceCategory::Item;
 	DoodadBrush* targetDoodadBrush_ = nullptr;
 	bool removeTarget_ = false;

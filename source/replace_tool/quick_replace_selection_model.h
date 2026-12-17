@@ -27,15 +27,15 @@ enum class QuickReplaceCategory : uint8_t {
 };
 
 struct QuickReplaceCandidateKey {
-	uint16_t mapItemId = 0;
+	uint32_t mapItemId = 0;
 	QuickReplaceCategory category = QuickReplaceCategory::Item;
 
 	bool operator==(const QuickReplaceCandidateKey&) const = default;
 };
 
 struct QuickReplaceCandidate {
-	uint16_t mapItemId = 0;
-	uint16_t spriteClientId = 0;
+	uint32_t mapItemId = 0;
+	uint32_t spriteClientId = 0;
 	size_t count = 0;
 	QuickReplaceCategory category = QuickReplaceCategory::Item;
 	std::string name;

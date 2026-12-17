@@ -487,7 +487,7 @@ ReferenceStyleSnapshot ReferenceStyleAnalyzer::Capture(
 		struct BrushAccum {
 			std::string kind;
 			size_t count = 0;
-			uint16_t lookId = 0;
+			uint32_t lookId = 0;
 			bool needBorders = false;
 			bool hasVariations = false;
 			std::unordered_set<std::string> tilesets;

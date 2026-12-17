@@ -82,7 +82,7 @@ private:
 	std::condition_variable condition;
 	std::condition_variable idleCondition;
 	std::deque<VisualSpriteSample> pendingSamples;
-	std::unordered_map<uint16_t, std::shared_ptr<const VisualSignature>> signatures;
+	std::unordered_map<uint32_t, std::shared_ptr<const VisualSignature>> signatures;
 	std::thread worker;
 	uint64_t generation = 0;
 	bool active = false;

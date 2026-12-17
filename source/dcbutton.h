@@ -37,13 +37,13 @@ enum RenderSize {
 class DCButton : public wxPanel {
 public:
 	DCButton();
-	DCButton(wxWindow* parent, wxWindowID id, wxPoint pos, int type, RenderSize sz, int sprite_id);
+	DCButton(wxWindow* parent, wxWindowID id, wxPoint pos, int type, RenderSize sz, int64_t sprite_id);
 	~DCButton() override;
 
 	void SetValue(bool val);
 	bool GetValue() const;
 
-	void SetSprite(int id);
+	void SetSprite(int64_t id);
 
 	void OnPaint(wxPaintEvent&);
 	void OnClick(wxMouseEvent&);

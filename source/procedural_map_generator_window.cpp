@@ -1615,10 +1615,10 @@ bool ProceduralGeneratorDialog::ApplyPlan(wxString& error) {
 				}
 				auto newTile = std::unique_ptr<Tile>(current->deepCopy(editor.map));
 				const int before = newTile->size();
-				const uint16_t beforeGround = newTile->ground ? newTile->ground->getID() : 0;
+				const uint32_t beforeGround = newTile->ground ? newTile->ground->getID() : 0;
 				int variation = static_cast<int>(MixApplyHash(plan->request.seed ^ PositionKey(cell->x, cell->y, cell->z) ^ 0xD00DULL) % static_cast<uint64_t>(std::max(1, brush->getMaxVariation())));
 				brush->draw(&editor.map, newTile.get(), &variation);
-				const uint16_t afterGround = newTile->ground ? newTile->ground->getID() : 0;
+				const uint32_t afterGround = newTile->ground ? newTile->ground->getID() : 0;
 				if (newTile->size() == before && beforeGround == afterGround) {
 					throw std::runtime_error(std::string("The selected doodad brush '") + brush->getName() + "' did not create an item.");
 				}

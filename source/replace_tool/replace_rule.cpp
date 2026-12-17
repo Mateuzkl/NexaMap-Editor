@@ -71,7 +71,7 @@ ReplacementValidationResult ValidateReplacementRule(const ReplacementRule& rule)
 }
 
 ReplacementValidationResult ValidateRuleSet(const RuleSet& ruleSet) {
-	std::unordered_set<uint16_t> sourceServerIds;
+	std::unordered_set<uint32_t> sourceServerIds;
 	for (size_t index = 0; index < ruleSet.rules.size(); ++index) {
 		const ReplacementRule& rule = ruleSet.rules[index];
 		ReplacementValidationResult result = ValidateReplacementRule(rule);

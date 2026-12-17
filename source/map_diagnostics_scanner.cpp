@@ -304,7 +304,7 @@ private:
 	}
 
 	void ScanItem(Item* item, const Position& position, uint32_t houseId) {
-		const uint16_t itemId = item->getID();
+		const uint32_t itemId = item->getID();
 		const uint16_t actionId = item->getActionID();
 		const uint16_t uniqueId = item->getUniqueID();
 		if (uniqueId != 0) {

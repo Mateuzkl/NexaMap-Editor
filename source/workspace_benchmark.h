@@ -16,7 +16,7 @@
 #include <iostream>
 #include <optional>
 #ifdef __WINDOWS__
-#include <psapi.h>
+	#include <psapi.h>
 #endif
 
 inline int BenchmarkWorkspace(const FileName& mapFile, unsigned cycles, const wxString& saveDirectory) {
@@ -28,7 +28,9 @@ inline int BenchmarkWorkspace(const FileName& mapFile, unsigned cycles, const wx
 	wxLog* oldLog = wxLog::SetActiveTarget(&stderrLog);
 	struct RestoreLogger {
 		wxLog* previous;
-		~RestoreLogger() { wxLog::SetActiveTarget(previous); }
+		~RestoreLogger() {
+			wxLog::SetActiveTarget(previous);
+		}
 	} restore { oldLog };
 
 	try {
@@ -65,7 +67,7 @@ inline int BenchmarkWorkspace(const FileName& mapFile, unsigned cycles, const wx
 		CopyBuffer clipboard;
 		for (unsigned cycle = 1; cycle <= cycles; ++cycle) {
 			const auto openStart = Clock::now();
-			auto editor = std::make_unique<Editor>(clipboard, mapFile, EditorClientVersionPolicy::KeepLoaded);
+			auto editor = std::make_unique<Editor>(clipboard, mapFile, EditorClientVersionPolicy::KeepLoadedWorkspace);
 			const auto opened = elapsed(openStart);
 			const auto tiles = editor->map.getTileCount();
 			if (tiles == 0) {
@@ -99,10 +101,12 @@ inline int BenchmarkWorkspace(const FileName& mapFile, unsigned cycles, const wx
 			std::cout << std::endl;
 			if (cycle == 1 && saveFile) {
 				const auto readStart = Clock::now();
-				Editor reopened(clipboard, *saveFile, EditorClientVersionPolicy::KeepLoaded);
+				Editor reopened(clipboard, *saveFile, EditorClientVersionPolicy::KeepLoadedWorkspace);
 				const auto savedTiles = reopened.map.getTileCount();
 				std::cout << "[audit] roundtrip_tiles=" << savedTiles << ",read_ms=" << elapsed(readStart) << std::endl;
-				if (savedTiles != tiles) return 1;
+				if (savedTiles != tiles) {
+					return 1;
+				}
 			}
 		}
 		return 0;

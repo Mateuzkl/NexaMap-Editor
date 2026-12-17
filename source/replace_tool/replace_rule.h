@@ -28,7 +28,7 @@
 // converted by the UI or asset layer before constructing a rule.
 struct ServerItemId {
 	constexpr ServerItemId() = default;
-	explicit constexpr ServerItemId(uint16_t id) :
+	explicit constexpr ServerItemId(uint32_t id) :
 		value(id) { }
 
 	[[nodiscard]] constexpr bool isValid() const {
@@ -37,7 +37,7 @@ struct ServerItemId {
 
 	bool operator==(const ServerItemId&) const = default;
 
-	uint16_t value = 0;
+	uint32_t value = 0;
 };
 
 enum class ReplacementTargetType : uint8_t {

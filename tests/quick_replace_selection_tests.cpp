@@ -98,7 +98,7 @@ namespace {
 
 		const auto candidates = CollectQuickReplaceCandidates({ first, second, third });
 		QuickReplaceCheck(candidates.size() == 9, "Quick Replace must omit meta items and keep ID/category collisions separate");
-		std::unordered_map<uint16_t, QuickReplaceCandidate> byId;
+		std::unordered_map<uint32_t, QuickReplaceCandidate> byId;
 		for (const auto& candidate : candidates) {
 			if (candidate.mapItemId != 100) {
 				byId.emplace(candidate.mapItemId, candidate);
@@ -454,9 +454,9 @@ namespace {
 		ReferenceStyleCaptureOptions options;
 		options.floor = 7;
 		const ReferenceStyleSnapshot frozen = ReferenceStyleAnalyzer::Capture(editor.selection, editor.map, options);
-		QuickReplaceCheck(frozen.selectedTileCount == 1 && frozen.renderCells.size() == 1 && frozen.renderCells.front().clientIds == std::vector<uint16_t> { 1100 }, "reference render must store source draw IDs by value");
+		QuickReplaceCheck(frozen.selectedTileCount == 1 && frozen.renderCells.size() == 1 && frozen.renderCells.front().clientIds == std::vector<uint32_t> { 1100 }, "reference render must store source draw IDs by value");
 		first->ground->setID(102);
-		QuickReplaceCheck(frozen.renderCells.front().clientIds == std::vector<uint16_t> { 1100 }, "editing source must not change frozen reference render data");
+		QuickReplaceCheck(frozen.renderCells.front().clientIds == std::vector<uint32_t> { 1100 }, "editing source must not change frozen reference render data");
 		editor.selection.addInternal(distant);
 		const ReferenceStyleSnapshot rejected = ReferenceStyleAnalyzer::Capture(editor.selection, editor.map, options);
 		QuickReplaceCheck(rejected.selectedTileCount == 0 && !rejected.captureError.empty(), "sparse wide selection must reject before allocating a bounding grid");

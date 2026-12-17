@@ -28,7 +28,7 @@
 struct ReplaceLibraryItem {
 	uint32_t key = 0;
 	ServerItemId serverId;
-	uint16_t clientId = 0;
+	uint32_t clientId = 0;
 	std::string name;
 
 	bool operator==(const ReplaceLibraryItem&) const = default;
