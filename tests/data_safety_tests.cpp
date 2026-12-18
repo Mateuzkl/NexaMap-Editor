@@ -12,6 +12,7 @@
 #include "items.h"
 #include "map_backup.h"
 #include "multiplayer_session.h"
+#include "server_workspace.h"
 #include "settings.h"
 #include "spawn_format.h"
 #include "sprite_appearances.h"
@@ -718,13 +719,13 @@ namespace {
 		check(tile && tile->hasZone(3) && tile->spawn, "same-folder zones and spawns should load");
 	}
 
-	std::string datBytes(uint16_t items, uint16_t creatures, std::initializer_list<int> layout, size_t spriteIds) {
+	std::string datBytes(uint32_t items, uint16_t creatures, std::initializer_list<int> layout, size_t spriteIds, bool extendedItems = false) {
 		std::string bytes;
 		const auto put = [&](uint64_t value, size_t size) {
 			bytes.append(reinterpret_cast<const char*>(&value), size);
 		};
 		put(0x4C2C7993, 4); // The 8.60 signature, which has a pattern_z field.
-		put(items, 2);
+		put(items, extendedItems ? 4 : 2);
 		put(creatures, 2);
 		put(0, 4);
 		bytes.push_back(static_cast<char>(0xFF)); // No flags.
@@ -804,11 +805,30 @@ namespace {
 		check(empty.getHardwareID(0, 0, 0, 0, 0, 0, 0, 0) == 0 && empty.getHardwareID(0, 0, 0, 0, 0, outfit, 0) == 0, "an empty sprite has no texture");
 		check(empty.getSpriteTex(0, 0, 0, 0, 0, 0, 0, 0).texture == 0 && empty.getSpriteTex(0, 0, 0, 0, 0, outfit, 0).texture == 0, "an empty sprite has no texture coordinates");
 
+		const auto otfi = directory / "Tibia.otfi";
+		const FileName clientFolder(wxString::FromUTF8(directory.string()));
+		writeFile(otfi, "DatSpr\n  extended: false\n  extended-items: true\n  transparency: false\n  frame-durations: false\n  frame-groups: false\n");
+		ResourceFingerprint otfiFingerprint;
+		error.clear();
+		check(g_gui.gfx.loadOTFI(clientFolder, error, warnings, &otfiFingerprint), "the extended-items OTFI should load");
+		check(g_gui.gfx.usesExtendedClassicLayout(), "extended-items alone should select the custom workspace catalog");
+		check(otfiFingerprint.exists && otfiFingerprint.MatchesCurrentFile(), "the selected OTFI should have a load-time fingerprint");
+		constexpr uint32_t extendedItemId = 65536;
+		std::string extendedDat = datBytes(extendedItemId, 0, { 1, 1, 1, 1, 1, 1, 1 }, 1, true);
+		const std::string itemRecord = extendedDat.substr(14);
+		for (uint32_t id = 101; id <= extendedItemId; ++id) {
+			extendedDat += itemRecord;
+		}
+		check(load(extendedDat, error, warnings), "32-bit item counts should load with 16-bit sprite references");
+		sprite = dynamic_cast<GameSprite*>(g_gui.gfx.getSprite(extendedItemId));
+		check(sprite && sprite->hasSpriteId(257), "the item at ID 65536 should retain its sprite");
+
 		// One extended header sized the offset table at 16 GiB.
 		g_gui.gfx.clear(false);
 		const fs::path spr = directory / "Tibia.spr";
-		writeFile(directory / "Tibia.otfi", "DatSpr\n  extended: true\n  transparency: false\n  frame-durations: false\n  frame-groups: false\n");
-		check(g_gui.gfx.loadOTFI(FileName(wxString::FromUTF8(directory.string())), error, warnings), "the extended OTFI should load");
+		writeFile(otfi, "DatSpr\n  extended: true\n  transparency: false\n  frame-durations: false\n  frame-groups: false\n");
+		check(!otfiFingerprint.MatchesCurrentFile(), "replacing the OTFI must invalidate the load-time fingerprint");
+		check(g_gui.gfx.loadOTFI(clientFolder, error, warnings), "the extended-sprite OTFI should load");
 		writeFile(spr, std::string(4, '\0') + std::string(4, '\xFF'));
 		error.clear();
 		check(!g_gui.gfx.loadSpriteData(mapName(spr), error, warnings) && !error.empty(), "a sprite count the file cannot hold must be refused");

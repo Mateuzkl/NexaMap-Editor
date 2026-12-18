@@ -26,6 +26,8 @@
 #include "profiling_perf.h"
 #include "gui.h"
 #include "otml.h"
+#include "path_encoding.h"
+#include "server_workspace.h"
 #include "sprite_appearances.h"
 #include "sprite_preloader.h"
 
@@ -55,6 +57,9 @@
 // Most images one DAT object or appearance can declare. Matches the migration
 // parser (classic_resource_catalog.cpp); the real clients checked stay far below.
 static constexpr uint64_t MAX_SPRITES_PER_OBJECT = 262144;
+// Bound the work and allocations added by the extended DAT format, including outfit groups.
+static constexpr uint64_t MAX_EXTENDED_DAT_RECORDS = 512 * 1024;
+static constexpr uint64_t MAX_EXTENDED_DAT_IMAGE_REFERENCES = 4 * 1024 * 1024;
 
 static uint32_t TemplateOutfitLookupTable[] = {
 	0xFFFFFF,
@@ -200,6 +205,7 @@ GraphicManager::GraphicManager() :
 	creature_count(0),
 	otfi_found(false),
 	is_extended(false),
+	has_extended_items(false),
 	has_transparency(false),
 	has_frame_durations(false),
 	has_frame_groups(false),
@@ -250,12 +256,12 @@ void GraphicManager::swap(GraphicManager& other) noexcept {
 	swap(creature_count, other.creature_count);
 	swap(otfi_found, other.otfi_found);
 	swap(is_extended, other.is_extended);
+	swap(has_extended_items, other.has_extended_items);
 	swap(has_transparency, other.has_transparency);
 	swap(has_frame_durations, other.has_frame_durations);
 	swap(has_frame_groups, other.has_frame_groups);
 	swap(metadata_file, other.metadata_file);
 	swap(sprites_file, other.sprites_file);
-	swap(otfi_path, other.otfi_path);
 	swap(loaded_textures, other.loaded_textures);
 	swap(lastclean, other.lastclean);
 	atlas_textures.swap(other.atlas_textures);
@@ -833,21 +839,29 @@ bool GraphicManager::loadEditorSprites() {
 	return true;
 }
 
-bool GraphicManager::loadOTFI(const FileName& filename, wxString& error, wxArrayString& warnings) {
+bool GraphicManager::loadOTFI(const FileName& filename, wxString& error, wxArrayString& warnings, ResourceFingerprint* fingerprint) {
 	wxDir dir(filename.GetFullPath());
 	wxString otfi_file;
 
 	otfi_found = false;
-	otfi_path = wxFileName(filename.GetFullPath(), wxString(ASSETS_NAME) + ".otfi");
+	has_extended_items = false;
+	const bool found = dir.GetFirst(&otfi_file, "*.otfi", wxDIR_FILES);
+	const wxFileName otfi(filename.GetFullPath(), found ? otfi_file : wxString(ASSETS_NAME) + ".otfi");
+	if (fingerprint) {
+		*fingerprint = ResourceFingerprint::Read(PathEncoding::FromUtf8(otfi.GetFullPath().ToStdString(wxConvUTF8)));
+		if (fingerprint->exists != found) {
+			error += "The OTFI file changed or could not be inspected. Retry after the client files are stable.";
+			return false;
+		}
+	}
 
-	if (dir.GetFirst(&otfi_file, "*.otfi", wxDIR_FILES)) {
-		wxFileName otfi(filename.GetFullPath(), otfi_file);
-		otfi_path = otfi;
+	if (found) {
 		try {
 			OTMLDocumentPtr doc = OTMLDocument::parse(otfi.GetFullPath().ToStdString());
 			if (doc && doc->size() != 0 && doc->hasChildAt("DatSpr")) {
 				OTMLNodePtr node = doc->get("DatSpr");
 				is_extended = node->valueAt<bool>("extended");
+				has_extended_items = node->valueAt<bool>("extended-items", false);
 				has_transparency = node->valueAt<bool>("transparency");
 				has_frame_durations = node->valueAt<bool>("frame-durations");
 				has_frame_groups = node->valueAt<bool>("frame-groups");
@@ -894,17 +908,27 @@ bool GraphicManager::loadSpriteMetadata(const FileName& datafile, wxString& erro
 	uint16_t effect_count, distance_count;
 
 	uint32_t datSignature;
-	// get max id
-	uint16_t datItemCount = 0;
-	if (!file.getU32(datSignature) || !file.getU16(datItemCount) || !file.getU16(creature_count) || !file.getU16(effect_count) || !file.getU16(distance_count)) {
+	uint32_t extendedItemCount = 0;
+	uint16_t legacyItemCount = 0;
+	if (!file.getU32(datSignature) || !(has_extended_items ? file.getU32(extendedItemCount) : file.getU16(legacyItemCount)) || !file.getU16(creature_count) || !file.getU16(effect_count) || !file.getU16(distance_count)) {
 		error += datafile.GetFullPath() + " is truncated";
 		return false;
 	}
-	item_count = datItemCount;
+	item_count = has_extended_items ? extendedItemCount : legacyItemCount;
 
-	uint32_t minID = 100; // items start with id 100
-	// We don't load distance/effects, if we would, just add effect_count & distance_count here
-	uint32_t maxID = item_count + creature_count;
+	constexpr uint32_t minID = 100;
+	// This loader reads items and outfits. Check the sum before iterating.
+	const uint64_t lastID = static_cast<uint64_t>(item_count) + creature_count;
+	const uint64_t objectCount = lastID >= minID ? lastID - minID + 1 : 0;
+	if (lastID >= std::numeric_limits<uint32_t>::max() || objectCount > file.size() - file.tell()) {
+		error += "DAT item and outfit counts exceed the available metadata.";
+		return false;
+	}
+	if (has_extended_items && objectCount > MAX_EXTENDED_DAT_RECORDS) {
+		error += "The extended DAT exceeds the supported number of metadata records.";
+		return false;
+	}
+	const auto maxID = static_cast<uint32_t>(lastID);
 
 	dat_format = client_version->getDatFormatForSignature(datSignature);
 
@@ -916,6 +940,8 @@ bool GraphicManager::loadSpriteMetadata(const FileName& datafile, wxString& erro
 
 	// maxID can exceed 65535, which a 16 bit counter would never pass
 	uint32_t id = minID;
+	uint64_t recordCount = objectCount;
+	uint64_t imageReferences = 0;
 	// loop through all ItemDatabase until we reach the end of file
 	while (id <= maxID) {
 		auto spritePrototype = std::make_unique<GameSprite>();
@@ -932,6 +958,13 @@ bool GraphicManager::loadSpriteMetadata(const FileName& datafile, wxString& erro
 		uint8_t group_count = 1;
 		if (has_frame_groups && id > item_count) {
 			file.getU8(group_count);
+		}
+		if (has_extended_items && group_count > 1) {
+			recordCount += group_count - 1;
+			if (recordCount > MAX_EXTENDED_DAT_RECORDS) {
+				error += "The extended DAT exceeds the supported number of metadata records.";
+				return false;
+			}
 		}
 
 		std::unique_ptr<GameSprite> idleSprite;
@@ -1003,6 +1036,13 @@ bool GraphicManager::loadSpriteMetadata(const FileName& datafile, wxString& erro
 			if (spriteCount > MAX_SPRITES_PER_OBJECT) {
 				error += wxString::Format("Sprite %u declares %llu images, more than the supported %llu.", id, static_cast<unsigned long long>(spriteCount), static_cast<unsigned long long>(MAX_SPRITES_PER_OBJECT));
 				return false;
+			}
+			if (has_extended_items) {
+				imageReferences += spriteCount;
+				if (imageReferences > MAX_EXTENDED_DAT_IMAGE_REFERENCES) {
+					error += "The extended DAT exceeds the supported number of image references.";
+					return false;
+				}
 			}
 			target->numsprites = static_cast<uint32_t>(spriteCount);
 

@@ -63,6 +63,7 @@ class GLRenderer;
 class FileReadHandle;
 class Animator;
 class ItemType;
+struct ResourceFingerprint;
 
 struct SpriteLight {
 	uint8_t intensity = 0;
@@ -416,15 +417,11 @@ public:
 
 	uint32_t getItemSpriteMaxID() const;
 	bool usesExtendedClassicLayout() const {
-		return otfi_found && (is_extended || has_transparency || has_frame_groups || has_frame_durations);
+		return otfi_found && (is_extended || has_extended_items || has_transparency || has_frame_groups || has_frame_durations);
 	}
 	bool hasClassicImage(uint32_t id) const {
 		return id != 0 && id < sprite_offsets.size() && sprite_offsets[id] != 0;
 	}
-	const wxFileName& getOtfiFileName() const {
-		return otfi_path;
-	}
-
 	// Get an unused texture id (this is acquired by simply increasing a value starting from 0x10000000)
 	GLuint getFreeTextureID();
 
@@ -432,7 +429,7 @@ public:
 	bool loadEditorSprites();
 	// Metadata should be loaded first
 	// This fills the item / creature adress space
-	bool loadOTFI(const FileName& filename, wxString& error, wxArrayString& warnings);
+	bool loadOTFI(const FileName& filename, wxString& error, wxArrayString& warnings, ResourceFingerprint* fingerprint = nullptr);
 	bool loadSpriteMetadata(const FileName& datafile, wxString& error, wxArrayString& warnings);
 	bool loadSpriteMetadataFlags(FileReadHandle& file, GameSprite* sType, wxString& error, wxArrayString& warnings);
 	uint8_t normalizeSpriteFlag(uint8_t flag) const;
@@ -547,12 +544,12 @@ private:
 	uint16_t creature_count;
 	bool otfi_found;
 	bool is_extended;
+	bool has_extended_items;
 	bool has_transparency;
 	bool has_frame_durations;
 	bool has_frame_groups;
 	wxFileName metadata_file;
 	wxFileName sprites_file;
-	wxFileName otfi_path;
 
 	int loaded_textures;
 	int lastclean;
