@@ -6,7 +6,7 @@ NexaMap cruza o ID de item da sessão com o Client ID informado no OTB e os Spri
 
 1. Selecione a raiz do servidor. O detector procura `items.otb`, `items.xml` e mapas pelos caminhos conhecidos. A restauração de um cliente clássico também examina a raiz e as subpastas imediatas do workspace quando falta um cliente configurado. Se houver mais de um candidato compatível, selecione a pasta do cliente.
 2. Abra o mapa com o workspace ativo. O NexaMap lê o OTFI quando presente, incluindo os nomes dos arquivos, o formato estendido e a transparência.
-3. Em **RAW**, escolha um grupo **Smart - …**. Clientes clássicos com extensões declaradas no OTFI ou IDs de itens acima de 65535 geram os grupos ao carregar. O comando MCP `workspace_palette` também pode gerá-los em sessões clássicas convencionais e de appearances.
+3. Escolha um grupo **Smart - …** em **Terrain**, **Doodad** ou **Item**. A aba **RAW** reúne todos os grupos gerados e abre por padrão quando não há grupos de terreno. Clientes clássicos com extensões declaradas no OTFI ou IDs de itens acima de 65535 geram os grupos ao carregar. O comando MCP `workspace_palette` também pode gerá-los em sessões clássicas convencionais e de appearances.
 
 Os grupos usam evidências do próprio workspace. Por exemplo, uma transição de andar acompanhada de um nome de escada pode entrar em **Stairs**. Itens sem aparência resolvida ou sem evidência suficiente aparecem em **Uncategorized**. **Smart - RAW** preserva o acesso direto a todos os itens que representam recursos reais.
 

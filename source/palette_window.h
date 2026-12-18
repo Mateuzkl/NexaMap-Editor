@@ -44,7 +44,7 @@ public:
 	// (Re)Loads all currently displayed data, called from InvalidateContents implicitly
 	void LoadCurrentContents();
 	void RefreshFavorites();
-	// Rebuilds RAW pages after Smart groups change, adding groups that were empty.
+	// Refresh the pages that display generated Smart groups.
 	void RefreshSmartPalettes();
 	bool HasCurrentResources() const;
 	// Goes to the selected page and selects any brush there

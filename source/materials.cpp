@@ -149,6 +149,36 @@ namespace {
 		return false;
 	}
 
+	TilesetCategoryType SmartPalettePage(SmartPalette::Category category) {
+		using namespace SmartPalette;
+		switch (category) {
+			case Grounds:
+			case Nature:
+			case Ornamented:
+			case Walls:
+			case Borders:
+			case Mountains:
+			case Water:
+			case Stairs:
+			case Doors:
+			case Windows:
+			case Roofs:
+				return TILESET_TERRAIN;
+			case Tables:
+			case Carpets:
+			case Furniture:
+			case Vegetation:
+			case Doodads:
+				return TILESET_DOODAD;
+			case Containers:
+			case Teleports:
+			case Equipment:
+				return TILESET_ITEM;
+			default:
+				return TILESET_RAW;
+		}
+	}
+
 	std::string SmartWorkspaceKey() {
 		const auto server = PathEncoding::ToUtf8(g_workspace.getServer().rootPath.lexically_normal());
 		const auto client = g_workspace.getClient().rootPath.ToStdString(wxConvUTF8);
@@ -348,6 +378,7 @@ void Materials::buildSmartPalettes() {
 		}
 	}
 	std::array<TilesetCategory*, Count> categories {};
+	std::array<TilesetCategory*, Count> palettePages {};
 	smartPaletteCounts.fill(0);
 	for (size_t i = 0; i < Count; ++i) {
 		const auto& name = smartPaletteNames[i];
@@ -357,6 +388,11 @@ void Materials::buildSmartPalettes() {
 		}
 		categories[i] = tileset->getCategory(TILESET_RAW);
 		categories[i]->brushlist.clear();
+		const auto page = SmartPalettePage(static_cast<Category>(i));
+		if (page != TILESET_RAW) {
+			palettePages[i] = tileset->getCategory(page);
+			palettePages[i]->brushlist.clear();
+		}
 	}
 	g_items.forEachItemType([&](ItemType& item) {
 		if (!item.id || item.isMetaItem()) {
@@ -376,6 +412,9 @@ void Materials::buildSmartPalettes() {
 		++smartPaletteCounts[Raw];
 		if (classification.category != Raw) {
 			categories[classification.category]->brushlist.push_back(item.raw_brush);
+			if (auto* page = palettePages[classification.category]) {
+				page->brushlist.push_back(item.raw_brush);
+			}
 			++smartPaletteCounts[classification.category];
 		}
 	});

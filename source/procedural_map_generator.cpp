@@ -1032,6 +1032,126 @@ namespace ProceduralMap {
 		return index < names.size() ? names[index] : "Unknown";
 	}
 
+	const char* EngineName(Engine engine) noexcept {
+		switch (engine) {
+			case Engine::Classic:
+				return "Classic (NexaMap)";
+			case Engine::Surface:
+				return "Surface (rme-procedural-generator)";
+			default:
+				return "Unknown";
+		}
+	}
+
+	bool SurfaceSupportsPreset(Preset preset) noexcept {
+		switch (preset) {
+			case Preset::Cave:
+			case Preset::Dungeon:
+			case Preset::City:
+			case Preset::Count:
+				return false;
+			default:
+				return true;
+		}
+	}
+
+	SurfaceStyle DefaultSurfaceStyle(Preset preset) noexcept {
+		SurfaceStyle style;
+		style.pathLength = 40;
+		switch (preset) {
+			case Preset::Forest:
+				style.lakePermille = 40;
+				style.riverCount = 2;
+				style.rockPermille = 40;
+				style.treeScalePermille = 2600;
+				style.bushPermille = 90;
+				style.clumpPermille = 550;
+				break;
+			case Preset::Mountain:
+				style.featureSize = 32;
+				style.lakePermille = 20;
+				style.riverCount = 1;
+				style.rockPermille = 380;
+				style.dirtPermille = 420;
+				style.rockStonePermille = 160;
+				style.treeScalePermille = 500;
+				break;
+			case Preset::HuntingArea:
+				style.rockPermille = 150;
+				style.treeScalePermille = 1500;
+				style.clumpPermille = 600;
+				style.pathLength = 70;
+				break;
+			case Preset::Village:
+				style.lakePermille = 30;
+				style.riverCount = 1;
+				style.rockPermille = 40;
+				style.pathLength = 140;
+				style.buildingDensity = 40;
+				style.fordLength = 8;
+				style.treeScalePermille = 700;
+				break;
+			case Preset::Desert:
+				style.lakePermille = 0;
+				style.riverCount = 0;
+				style.shoreWidth = 0;
+				style.rockPermille = 70;
+				style.dirtPermille = 160;
+				style.treeScalePermille = 80;
+				style.bushPermille = 12;
+				style.waterBushPermille = 12;
+				style.dirtStonePermille = 70;
+				break;
+			case Preset::SnowArea:
+				style.lakePermille = 40;
+				style.riverCount = 1;
+				style.rockPermille = 130;
+				style.treeScalePermille = 650;
+				style.bushPermille = 20;
+				break;
+			case Preset::Swamp:
+				style.featureSize = 16;
+				style.lakePermille = 230;
+				style.riverCount = 5;
+				style.meander = 6;
+				style.shoreWidth = 1;
+				style.rockPermille = 10;
+				style.dirtPermille = 520;
+				style.treeScalePermille = 1300;
+				style.waterTreePermille = 120;
+				style.waterBushPermille = 220;
+				style.clumpPermille = 450;
+				style.pathLength = 20;
+				break;
+			case Preset::Island:
+				style.islandPermille = 600;
+				style.shoreWidth = 4;
+				style.lakePermille = 10;
+				style.riverCount = 1;
+				break;
+			case Preset::Coastline:
+				style.islandPermille = 330;
+				style.shoreWidth = 4;
+				style.lakePermille = 20;
+				break;
+			case Preset::River:
+				style.riverCount = 8;
+				style.meander = 6;
+				style.lakePermille = 30;
+				style.fordLength = 12;
+				break;
+			case Preset::Ruins:
+				style.rockPermille = 60;
+				style.buildingDensity = 30;
+				style.ruinPercent = 100;
+				style.pathLength = 30;
+				break;
+			default:
+				break;
+		}
+		return style;
+	}
+
 	const char* MaterialRoleName(MaterialRole role) noexcept {
 		static constexpr std::array<const char*, static_cast<size_t>(MaterialRole::Count)> names { "None", "Base", "Secondary", "Water", "Path", "Rock", "Accent" };
 		const size_t index = static_cast<size_t>(role);
@@ -1080,6 +1200,11 @@ namespace ProceduralMap {
 		if (static_cast<size_t>(request.preset) >= static_cast<size_t>(Preset::Count)) {
 			issues.push_back({ IssueSeverity::Error, "The requested generation preset is invalid." });
 		}
+		if (static_cast<size_t>(request.engine) >= static_cast<size_t>(Engine::Count)) {
+			issues.push_back({ IssueSeverity::Error, "The requested generation engine is invalid." });
+		} else if (request.engine == Engine::Surface && !SurfaceSupportsPreset(request.preset)) {
+			issues.push_back({ IssueSeverity::Error, std::string("The Surface engine has no recipe for the ") + PresetName(request.preset) + " preset; use the Classic engine." });
+		}
 		if (static_cast<uint8_t>(request.replacementMode) > static_cast<uint8_t>(ReplacementMode::BlendWithExisting) || static_cast<uint8_t>(request.edgeBlending) > static_cast<uint8_t>(EdgeBlending::Strong)) {
 			issues.push_back({ IssueSeverity::Error, "The requested replacement or edge policy is invalid." });
 		}
@@ -1117,34 +1242,38 @@ namespace ProceduralMap {
 		}
 
 		Report(progress, 25, GenerationStage::GeneratingTerrain);
-		switch (request.preset) {
-			case Preset::Cave:
-				GenerateCave(plan, stopToken);
-				break;
-			case Preset::Dungeon:
-				GenerateDungeon(plan, stopToken);
-				break;
-			case Preset::Ruins:
-				GenerateDungeon(plan, stopToken, true);
-				break;
-			case Preset::HuntingArea:
-				GenerateHunt(plan, stopToken);
-				break;
-			case Preset::City:
-				GenerateCity(plan, stopToken, false);
-				break;
-			case Preset::Village:
-				GenerateCity(plan, stopToken, true);
-				break;
-			case Preset::Mountain:
-				GenerateMountain(plan, stopToken);
-				break;
-			case Preset::River:
-				GenerateRiver(plan, stopToken);
-				break;
-			default:
-				GenerateNatural(plan, stopToken);
-				break;
+		if (request.engine == Engine::Surface) {
+			GenerateSurfaceTerrain(plan, stopToken);
+		} else {
+			switch (request.preset) {
+				case Preset::Cave:
+					GenerateCave(plan, stopToken);
+					break;
+				case Preset::Dungeon:
+					GenerateDungeon(plan, stopToken);
+					break;
+				case Preset::Ruins:
+					GenerateDungeon(plan, stopToken, true);
+					break;
+				case Preset::HuntingArea:
+					GenerateHunt(plan, stopToken);
+					break;
+				case Preset::City:
+					GenerateCity(plan, stopToken, false);
+					break;
+				case Preset::Village:
+					GenerateCity(plan, stopToken, true);
+					break;
+				case Preset::Mountain:
+					GenerateMountain(plan, stopToken);
+					break;
+				case Preset::River:
+					GenerateRiver(plan, stopToken);
+					break;
+				default:
+					GenerateNatural(plan, stopToken);
+					break;
+			}
 		}
 
 		CheckCancelled(stopToken);
@@ -1154,7 +1283,10 @@ namespace ProceduralMap {
 		ComputeBlendWeights(plan);
 		CheckCancelled(stopToken);
 		Report(progress, 70, GenerationStage::PlanningDecorations);
-		PlanDecorations(plan);
+		if (request.engine != Engine::Surface) {
+			// The Surface engine plans its own trees, bushes and stones.
+			PlanDecorations(plan);
+		}
 		CheckCancelled(stopToken);
 		Report(progress, 85, GenerationStage::ValidatingConnectivity);
 		CollectStatistics(plan);
@@ -1199,6 +1331,14 @@ namespace ProceduralMap {
 		}
 		for (uint8_t protectedCell : plan.request.protectedCells) {
 			add(protectedCell);
+		}
+		if (plan.request.engine == Engine::Surface) {
+			const auto& style = plan.request.surface;
+			add(0x5355524641434500ULL); // engine marker; Classic plans keep their historical hash
+			for (uint32_t value : { style.featureSize, style.lakePermille, style.riverCount, style.shoreWidth, style.rockPermille, style.dirtPermille, style.meander, style.islandPermille, style.cleanEdges, style.dirtSize, style.pathLength, style.buildingDensity, style.ruinPercent, style.campCount, style.fordLength, style.treeScalePermille, style.waterTreePermille, style.bushPermille, style.waterBushPermille, style.dirtStonePermille, style.rockStonePermille, style.clumpPermille }) {
+				add(value);
+			}
+			add(style.vegetation ? 1 : 0);
 		}
 		for (const auto& cell : plan.cells) {
 			add(static_cast<uint32_t>(cell.x));
