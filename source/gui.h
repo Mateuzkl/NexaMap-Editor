@@ -319,7 +319,7 @@ public:
 	}
 
 	// Load/unload a client version (takes care of dialogs aswell)
-	void UnloadVersion();
+	void UnloadVersion(bool saveUserCreatures = true);
 	// Persists the per-version user creatures.xml (imported monsters/NPCs) without tearing down the version.
 	void SaveUserCreatures();
 	bool LoadVersion(ClientVersionID ver, wxString& error, wxArrayString& warnings, bool force = false, bool workspaceAlreadyRefreshed = false);

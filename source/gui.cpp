@@ -833,17 +833,18 @@ bool GUI::LoadDataFiles(wxString& error, wxArrayString& warnings) {
 
 	g_gui.gfx.client_version = getLoadedVersion();
 
-	if (!g_gui.gfx.loadOTFI(client_path.GetPath(wxPATH_GET_VOLUME | wxPATH_GET_SEPARATOR), error, warnings)) {
+	ResourceFingerprint otfiFingerprint;
+	if (!g_gui.gfx.loadOTFI(client_path.GetPath(wxPATH_GET_VOLUME | wxPATH_GET_SEPARATOR), error, warnings, &otfiFingerprint)) {
 		error = "Couldn't load otfi file: " + error;
 		g_gui.DestroyLoadBar();
-		UnloadVersion();
+		UnloadVersion(false);
 		return false;
 	}
 
-	// Fingerprint the files before reading them: the baseline must describe what
-	// was on disk when loading began, so a replacement during the load is still
-	// reported by PollWorkspaceAssetChanges() instead of becoming the baseline.
+	// The OTFI snapshot predates parsing because it determines the DAT layout and file names.
 	CaptureWorkspaceAssetFingerprints();
+	const auto session = GetActiveEditorResourceSession();
+	session->assetFingerprints.push_back(std::move(otfiFingerprint));
 
 	g_gui.CreateLoadBar("Loading asset files");
 	g_gui.SetLoadDone(0, "Loading metadata file...");
@@ -852,7 +853,7 @@ bool GUI::LoadDataFiles(wxString& error, wxArrayString& warnings) {
 	if (!g_gui.gfx.loadSpriteMetadata(metadata_path, error, warnings)) {
 		error = "Couldn't load metadata: " + error;
 		g_gui.DestroyLoadBar();
-		UnloadVersion();
+		UnloadVersion(false);
 		return false;
 	}
 
@@ -862,7 +863,7 @@ bool GUI::LoadDataFiles(wxString& error, wxArrayString& warnings) {
 	if (!g_gui.gfx.loadSpriteData(sprites_path.GetFullPath(), error, warnings)) {
 		error = "Couldn't load sprites: " + error;
 		g_gui.DestroyLoadBar();
-		UnloadVersion();
+		UnloadVersion(false);
 		return false;
 	}
 
@@ -870,7 +871,7 @@ bool GUI::LoadDataFiles(wxString& error, wxArrayString& warnings) {
 	if (!workspace.hasItemsOtb()) {
 		error = "Server Workspace is configured, but items.otb was not found. NexaMap will not use a bundled item database.";
 		g_gui.DestroyLoadBar();
-		UnloadVersion();
+		UnloadVersion(false);
 		return false;
 	}
 	const wxString itemsOtbPath = WorkspacePath(workspace.itemsOtbPath);
@@ -881,7 +882,7 @@ bool GUI::LoadDataFiles(wxString& error, wxArrayString& warnings) {
 	if (!g_items.loadFromOtb(itemsOtbPath, error, warnings)) {
 		error = "Couldn't load items.otb: " + error;
 		g_gui.DestroyLoadBar();
-		UnloadVersion();
+		UnloadVersion(false);
 		return false;
 	}
 
@@ -893,6 +894,15 @@ bool GUI::LoadDataFiles(wxString& error, wxArrayString& warnings) {
 	} else {
 		g_gui.SetLoadDone(30, "Server items.xml not found; continuing with items.otb...");
 		warnings.push_back("Server items.xml was not found. The workspace loaded directly from items.otb without optional XML metadata.");
+	}
+
+	for (const auto& fingerprint : session->assetFingerprints) {
+		if (!fingerprint.MatchesCurrentFile()) {
+			error = wxString::Format("Workspace resource changed while loading: %s. Try again after the files are stable.", WorkspacePath(fingerprint.path));
+			g_gui.DestroyLoadBar();
+			UnloadVersion(false);
+			return false;
+		}
 	}
 
 	g_gui.SetLoadIndeterminate("Loading creatures.xml ...");
@@ -961,7 +971,7 @@ bool GUI::LoadDataFiles(wxString& error, wxArrayString& warnings) {
 	g_materials.createOtherTileset([this](size_t completed, size_t total) { SetLoadIndeterminate(wxString::Format("Building palettes: %zu / %zu resource entries", completed, total)); });
 
 	g_gui.SetLoadDone(100, "Classic resources ready.");
-	GetActiveEditorResourceSession()->favoritesContext = FavoriteResources::CaptureContext();
+	session->favoritesContext = FavoriteResources::CaptureContext();
 	return true;
 }
 
@@ -1080,7 +1090,7 @@ void GUI::CaptureWorkspaceAssetFingerprints() {
 	track(workspace.itemsXmlPath);
 	track(workspace.appearancesPath);
 	if (g_workspace.getClient().mode == WorkspaceClientMode::Classic) {
-		for (const auto& file : { gfx.getMetadataFileName(), gfx.getSpritesFileName(), gfx.getOtfiFileName() }) {
+		for (const auto& file : { gfx.getMetadataFileName(), gfx.getSpritesFileName() }) {
 			track(PathEncoding::FromUtf8(file.GetFullPath().ToStdString(wxConvUTF8)));
 		}
 	}
@@ -1121,7 +1131,7 @@ bool GUI::HasPendingWorkspaceAssetChanges() const {
 	return !GetActiveEditorResourceSession()->reportedAssetFingerprints.empty();
 }
 
-void GUI::UnloadVersion() {
+void GUI::UnloadVersion(bool saveUserCreatures) {
 	GetActiveEditorResourceSession()->favoritesContext.clear();
 	GetActiveEditorResourceSession()->assetFingerprints.clear();
 	GetActiveEditorResourceSession()->pendingAssetFingerprints.clear();
@@ -1159,7 +1169,9 @@ void GUI::UnloadVersion() {
 		g_items.clear();
 		gfx.clear();
 
-		SaveUserCreatures();
+		if (saveUserCreatures) {
+			SaveUserCreatures();
+		}
 		g_creatures.clear();
 
 		loaded_version = CLIENT_VERSION_NONE;
