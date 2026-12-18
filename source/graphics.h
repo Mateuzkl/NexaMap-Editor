@@ -547,6 +547,7 @@ private:
 	uint16_t creature_count;
 	bool otfi_found;
 	bool is_extended;
+	bool has_extended_items;
 	bool has_transparency;
 	bool has_frame_durations;
 	bool has_frame_groups;

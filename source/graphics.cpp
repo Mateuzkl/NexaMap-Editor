@@ -200,6 +200,7 @@ GraphicManager::GraphicManager() :
 	creature_count(0),
 	otfi_found(false),
 	is_extended(false),
+	has_extended_items(false),
 	has_transparency(false),
 	has_frame_durations(false),
 	has_frame_groups(false),
@@ -250,6 +251,7 @@ void GraphicManager::swap(GraphicManager& other) noexcept {
 	swap(creature_count, other.creature_count);
 	swap(otfi_found, other.otfi_found);
 	swap(is_extended, other.is_extended);
+	swap(has_extended_items, other.has_extended_items);
 	swap(has_transparency, other.has_transparency);
 	swap(has_frame_durations, other.has_frame_durations);
 	swap(has_frame_groups, other.has_frame_groups);
@@ -838,6 +840,7 @@ bool GraphicManager::loadOTFI(const FileName& filename, wxString& error, wxArray
 	wxString otfi_file;
 
 	otfi_found = false;
+	has_extended_items = false;
 	otfi_path = wxFileName(filename.GetFullPath(), wxString(ASSETS_NAME) + ".otfi");
 
 	if (dir.GetFirst(&otfi_file, "*.otfi", wxDIR_FILES)) {
@@ -848,6 +851,7 @@ bool GraphicManager::loadOTFI(const FileName& filename, wxString& error, wxArray
 			if (doc && doc->size() != 0 && doc->hasChildAt("DatSpr")) {
 				OTMLNodePtr node = doc->get("DatSpr");
 				is_extended = node->valueAt<bool>("extended");
+				has_extended_items = node->valueAt<bool>("extended-items", false);
 				has_transparency = node->valueAt<bool>("transparency");
 				has_frame_durations = node->valueAt<bool>("frame-durations");
 				has_frame_groups = node->valueAt<bool>("frame-groups");
@@ -894,17 +898,25 @@ bool GraphicManager::loadSpriteMetadata(const FileName& datafile, wxString& erro
 	uint16_t effect_count, distance_count;
 
 	uint32_t datSignature;
-	// get max id
-	uint16_t datItemCount = 0;
-	if (!file.getU32(datSignature) || !file.getU16(datItemCount) || !file.getU16(creature_count) || !file.getU16(effect_count) || !file.getU16(distance_count)) {
+	uint32_t extendedItemCount = 0;
+	uint16_t legacyItemCount = 0;
+	if (!file.getU32(datSignature) ||
+	    !(has_extended_items ? file.getU32(extendedItemCount) : file.getU16(legacyItemCount)) ||
+	    !file.getU16(creature_count) || !file.getU16(effect_count) || !file.getU16(distance_count)) {
 		error += datafile.GetFullPath() + " is truncated";
 		return false;
 	}
-	item_count = datItemCount;
+	item_count = has_extended_items ? extendedItemCount : legacyItemCount;
 
-	uint32_t minID = 100; // items start with id 100
-	// We don't load distance/effects, if we would, just add effect_count & distance_count here
-	uint32_t maxID = item_count + creature_count;
+	constexpr uint32_t minID = 100;
+	// This loader reads items and outfits. Check the sum before iterating.
+	const uint64_t lastID = static_cast<uint64_t>(item_count) + creature_count;
+	if (lastID >= std::numeric_limits<uint32_t>::max() ||
+	    (lastID >= minID && lastID - minID + 1 > file.size() - file.tell())) {
+		error += "DAT item and outfit counts exceed the available metadata.";
+		return false;
+	}
+	const auto maxID = static_cast<uint32_t>(lastID);
 
 	dat_format = client_version->getDatFormatForSignature(datSignature);
 
