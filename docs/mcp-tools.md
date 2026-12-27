@@ -88,6 +88,14 @@
 |---|---|
 | `generator_presets` | Native procedural presets understood by NexaMap |
 | `generation_guide` | Safe workflow hints for the active selection and resources |
+| `procedural_presets` | Presets per engine (Classic, Surface), Surface defaults, replacement modes and limits |
+| `procedural_analyze_region` | Grounds with their terrain class, vegetation, walls and borders of a region (up to 512 x 512) |
+| `procedural_learn_style` | Learn a Surface style from a region; needs `confirmRights: true`; keeps statistics, not tiles |
+| `procedural_generate` | Build a preview plan off the GUI thread; returns `previewId`; the map is not modified |
+| `procedural_status` | Progress, stage and plan summary of a preview |
+| `procedural_preview` | A preview as a character map (up to 128 x 128) |
+| `procedural_cancel` | Stop a preview and free its plan |
+| `procedural_validate` | Brushes, map identity, protected content and apply impact of a preview |
 
 ## Tools that need write permission
 
@@ -121,3 +129,4 @@ The **Dialog** column shows when the user must approve the call in NexaMap. "Ove
 | `target_capture` | Capture the selection as the writable target | Overrides |
 | `target_clear` | Clear the captured target (no `mapSessionId`) | Never |
 | `generator_open` | Open the procedural generator with a brief prefilled; Preview and Apply stay manual | Never |
+| `procedural_apply` | Apply a `procedural_generate` preview after checking `planHash`, `mapSessionId` and `workspaceGeneration`; one undo step (`editor_action` undo reverts it) | When existing grounds or objects would be replaced |

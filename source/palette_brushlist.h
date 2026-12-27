@@ -306,9 +306,9 @@ public:
 	void SetShowLabels(bool show);
 	void SetTileSize(int sizePx);
 	void ApplyTheme();
-	// Adds pages for tilesets whose category gained brushes after this panel
-	// was built, such as Smart groups filled by a new classification.
+	// Reconcile pages after a tileset gains or loses its last brush.
 	void SyncTilesetPages(const TilesetContainer& tilesets);
+	bool HasTilesets() const;
 
 	// Search and filter operations
 	void ResetFilter();

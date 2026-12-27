@@ -22,6 +22,7 @@
 #include "mcp_tools_import_export.h"
 #include "mcp_tools_map.h"
 #include "mcp_tools_orientation.h"
+#include "mcp_tools_procedural.h"
 #include "mcp_tools_reference.h"
 #include "mcp_tools_render.h"
 #include "mcp_tools_region.h"
@@ -276,6 +277,7 @@ namespace mcp {
 
 	Server::Server() {
 		RegisterOrientationTools();
+		RegisterProceduralTools();
 		RegisterMapTools();
 		RegisterReferenceTools();
 		RegisterBrushTools();

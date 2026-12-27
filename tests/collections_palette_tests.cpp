@@ -72,6 +72,9 @@ class CollectionsPaletteTests {
 		BrushPalettePanel* collectionsPage() const {
 			return collection_palette;
 		}
+		BrushPalettePanel* terrainPage() const {
+			return terrain_palette;
+		}
 		void select(PaletteType type) {
 			// Exercise page selection without requiring an application toolbar/canvas.
 			wxEventBlocker block(choicebook);
@@ -179,6 +182,55 @@ class CollectionsPaletteTests {
 		}
 		const TilesetCategory* raw = found->second->getCategory(TILESET_RAW);
 		return raw ? raw->size() : 0;
+	}
+
+	static void smartTilesetsAppearOnTheirPalettes() {
+		class CatalogSprite final : public GameSprite {
+			NormalImage image;
+
+		public:
+			CatalogSprite() {
+				image.id = 1;
+				image.fromAssets = true;
+				spriteList.push_back(&image);
+			}
+		};
+
+		CatalogSprite sprite;
+		Sessions sessions;
+		defineItems("Classic", false);
+		ItemType& ground = g_items[100];
+		ItemType& tree = g_items[101];
+		ground.group = ITEM_GROUP_GROUND;
+		ground.name = "grass";
+		ground.sprite = &sprite;
+		tree.name = "tree";
+		tree.moveable = false;
+		tree.sprite = &sprite;
+		auto* container = new ItemType();
+		container->id = 70000;
+		container->clientID = 70100;
+		container->type = ITEM_TYPE_CONTAINER;
+		container->sprite = &sprite;
+		g_items.items.set(container->id, container);
+		g_materials.buildSmartPalettes();
+
+		wxFrame frame(nullptr, wxID_ANY, "Hidden Smart palette routing");
+		PaletteProbe palette(&frame);
+		check(palette.GetSelectedPage() == TILESET_TERRAIN, "A populated Terrain should remain the initial palette");
+		check(palette.OnSelectBrush(ground.raw_brush, TILESET_TERRAIN), "Generated ground is missing from Terrain");
+		check(palette.GetSelectedBrush() == ground.raw_brush, "Terrain must select the original RAW brush");
+		check(palette.OnSelectBrush(tree.raw_brush, TILESET_DOODAD) && palette.GetSelectedPage() == TILESET_DOODAD, "Generated vegetation is missing from Doodad");
+		check(palette.OnSelectBrush(container->raw_brush, TILESET_ITEM) && palette.GetSelectedPage() == TILESET_ITEM, "Generated container is missing from Item");
+		check(palette.OnSelectBrush(ground.raw_brush, TILESET_RAW) && palette.GetSelectedPage() == TILESET_RAW, "Generated ground must remain selectable in RAW");
+
+		ground.group = ITEM_GROUP_NONE;
+		g_materials.buildSmartPalettes();
+		palette.terrainPage()->SyncTilesetPages(g_materials.tilesets);
+		check(!palette.terrainPage()->HasTilesets(), "A regenerated empty Smart terrain group left a blank choice");
+		PaletteProbe fallback(&frame);
+		check(fallback.GetSelectedPage() == TILESET_RAW, "A workspace without terrain should open on its available RAW palette");
+		std::cout << "PASS Smart terrain, doodad, item and RAW palette routing and empty terrain fallback\n";
 	}
 
 	// PR #63 regressions: Smart palette generation emptied "Others", a rejected
@@ -348,6 +400,7 @@ public:
 		try {
 			loaderAndRefresh();
 			sparseRangesAndSmartPalettes();
+			smartTilesetsAppearOnTheirPalettes();
 			smartPaletteAndLoaderRegressions();
 			overrideLockIsBounded();
 			sessionSwitching();

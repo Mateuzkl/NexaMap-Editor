@@ -102,6 +102,10 @@ PaletteWindow::PaletteWindow(wxWindow* parent, const TilesetContainer& tilesets)
 	favorites_palette = new FavoritesPalettePanel(choicebook);
 	choicebook->AddPage(favorites_palette, favorites_palette->GetName());
 
+	if (g_materials.hasSmartPalettes() && !terrain_palette->HasTilesets() && raw_palette->HasTilesets()) {
+		choicebook->ChangeSelection(choicebook->FindPage(raw_palette));
+	}
+
 	// Setup sizers
 	wxSizer* sizer = newd wxBoxSizer(wxVERTICAL);
 	choicebook->SetMinSize(wxSize(225, 300));
@@ -132,11 +136,14 @@ void PaletteWindow::RefreshSmartPalettes() {
 	if (!raw_palette || !HasCurrentResources()) {
 		return;
 	}
-	raw_palette->SyncTilesetPages(g_materials.tilesets);
-	raw_palette->InvalidateContents();
-	if (choicebook && choicebook->GetCurrentPage() == raw_palette) {
-		raw_palette->LoadCurrentContents();
+	for (auto* panel : { terrain_palette, doodad_palette, item_palette, raw_palette }) {
+		panel->SyncTilesetPages(g_materials.tilesets);
+		panel->InvalidateContents();
 	}
+	if (choicebook->GetCurrentPage() == terrain_palette && !terrain_palette->HasTilesets() && raw_palette->HasTilesets()) {
+		choicebook->ChangeSelection(choicebook->FindPage(raw_palette));
+	}
+	LoadCurrentContents();
 }
 
 PalettePanel* PaletteWindow::CreateTerrainPalette(wxWindow* parent, const TilesetContainer& tilesets) {

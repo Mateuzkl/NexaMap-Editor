@@ -155,6 +155,7 @@ if(MSVC)
 endif()
 add_subdirectory(source/protobuf)
 include(source/CMakeLists.txt)
+include(source/procedural/procedural.cmake)
 if(WIN32)
 	list(APPEND rme_SRC "${CMAKE_CURRENT_SOURCE_DIR}/vcproj/Project/Editor.rc")
 endif()
@@ -184,6 +185,7 @@ if(ENABLE_UNITY_BUILD)
 			"${CMAKE_CURRENT_SOURCE_DIR}/source/spawn_format.cpp"
 			"${CMAKE_CURRENT_SOURCE_DIR}/source/procedural_map_generator.cpp"
 			"${CMAKE_CURRENT_SOURCE_DIR}/source/procedural_map_generator_window.cpp"
+			"${CMAKE_CURRENT_SOURCE_DIR}/source/procedural_map_apply.cpp"
 			"${CMAKE_CURRENT_SOURCE_DIR}/source/minimap_import_window.cpp"
 			"${CMAKE_CURRENT_SOURCE_DIR}/source/png_map_import.cpp"
 			"${CMAKE_CURRENT_SOURCE_DIR}/source/png_map_import_window.cpp"
@@ -212,6 +214,7 @@ target_link_libraries(${PROJECT_NAME}
 	liblzma::liblzma
 	nexamap_protobuf
 	map_migration_core
+	nexamap_procedural_bridge
 )
 if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4)
 	# 32-bit builds load large maps, so use the full 4 GB user address space.
@@ -296,7 +299,7 @@ if(BUILD_TESTING)
 	target_include_directories(editor_test_objects PUBLIC source)
 	target_compile_features(editor_test_objects PUBLIC cxx_std_20)
 	target_compile_definitions(editor_test_objects PUBLIC NEXAMAP_MULTIPLAYER_TESTS)
-	target_link_libraries(editor_test_objects PUBLIC ${wxWidgets_LIBRARIES} ${OPENGL_LIBRARIES} ${CMAKE_DL_LIBS} Threads::Threads ${ZLIB_LIBRARIES} glad::glad fmt::fmt nlohmann_json::nlohmann_json liblzma::liblzma nexamap_protobuf map_migration_core)
+	target_link_libraries(editor_test_objects PUBLIC ${wxWidgets_LIBRARIES} ${OPENGL_LIBRARIES} ${CMAKE_DL_LIBS} Threads::Threads ${ZLIB_LIBRARIES} glad::glad fmt::fmt nlohmann_json::nlohmann_json liblzma::liblzma nexamap_protobuf map_migration_core nexamap_procedural_bridge)
 	set_target_properties(editor_test_objects PROPERTIES UNITY_BUILD ${ENABLE_UNITY_BUILD} UNITY_BUILD_BATCH_SIZE 8)
 	if(MSVC)
 		target_compile_options(editor_test_objects PUBLIC /bigobj /utf-8)
@@ -866,6 +869,7 @@ if(BUILD_TESTING)
 		source/procedural_map_generator.cpp
 	)
 	target_include_directories(procedural_map_generator_tests PRIVATE source)
+	target_link_libraries(procedural_map_generator_tests PRIVATE nexamap_procedural_bridge)
 	set_target_properties(procedural_map_generator_tests PROPERTIES
 		CXX_STANDARD 20
 		CXX_STANDARD_REQUIRED ON
