@@ -11,6 +11,7 @@
 #include "gui.h"
 #include "iomap_otbm.h"
 #include "items.h"
+#include "main_toolbar.h"
 #include "map_backup.h"
 #include "multiplayer_session.h"
 #include "server_workspace.h"
@@ -1040,6 +1041,19 @@ namespace {
 		check(map.getTileCount() == count && map.getTile(stack)->isPZ(), "restore swapped tile");
 	}
 
+	void testToolbarDefaults() {
+		auto* toolbar = g_gui.root->GetAuiToolBar();
+		toolbar->LoadPerspective();
+		for (const auto id : { TOOLBAR_BRUSHES, TOOLBAR_POSITION, TOOLBAR_SIZES, TOOLBAR_STANDARD }) {
+			check(toolbar->GetPane(id).IsShown(), "show all four toolbars on first launch");
+		}
+		g_settings.setInteger(Config::SHOW_TOOLBAR_POSITION, 0);
+		toolbar->LoadPerspective();
+		check(!toolbar->GetPane(TOOLBAR_POSITION).IsShown(), "respect a hidden toolbar when restoring the layout");
+		g_settings.setInteger(Config::SHOW_TOOLBAR_POSITION, 1);
+		toolbar->LoadPerspective();
+	}
+
 	void testSerialLuaProgress(const fs::path& root) {
 		const auto directory = root / "serial-lua";
 		fs::create_directories(directory);
@@ -1307,6 +1321,7 @@ int RunMultiplayerSessionTests(int argc, char** argv) {
 		wxEventLoopActivator activate(&loop);
 		// Stays hidden. Import needs it to parent its progress dialog.
 		g_gui.root = new MainFrame("Data safety tests", wxDefaultPosition, wxSize(800, 600));
+		testToolbarDefaults();
 		defineItems();
 		g_gui.testDialogAnswer = wxID_NO;
 		testFailedSaveLeavesFilesAlone(root);
