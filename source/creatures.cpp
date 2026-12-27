@@ -648,26 +648,31 @@ static bool importLuaDirectory(
 		return a.key == b.key ? a.path < b.path : a.key < b.key;
 	});
 
-	std::atomic_size_t next { 0 };
 	std::atomic_size_t completed { 0 };
-	const auto readSources = [&] {
-		for (;;) {
-			const size_t index = next.fetch_add(1, std::memory_order_relaxed);
-			if (index >= sources.size()) {
-				return;
-			}
-			auto& source = sources[index];
-			const auto content = LuaParser::readFileContent(source.filename);
-			source.unreadable = content.empty();
-			source.creature = parseLuaCreature(content, kind);
-			completed.fetch_add(1, std::memory_order_relaxed);
-		}
+	const auto readSource = [&](LuaSource& source) {
+		const auto content = LuaParser::readFileContent(source.filename);
+		source.unreadable = content.empty();
+		source.creature = parseLuaCreature(content, kind);
+		completed.fetch_add(1, std::memory_order_relaxed);
 	};
 	auto importStatus = [&] { return wxString::Format("Importing server %s: %zu / %zu Lua files", label, completed.load(), sources.size()); };
 	report(importStatus(), true);
 	if (sources.size() < 32) {
-		readSources();
+		for (auto& source : sources) {
+			readSource(source);
+			report(importStatus());
+		}
 	} else {
+		std::atomic_size_t next { 0 };
+		const auto readSources = [&] {
+			for (;;) {
+				const size_t index = next.fetch_add(1, std::memory_order_relaxed);
+				if (index >= sources.size()) {
+					return;
+				}
+				readSource(sources[index]);
+			}
+		};
 		const unsigned workerCount = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
 		std::vector<std::future<void>> workers;
 		for (unsigned i = 0; i < workerCount; ++i) {

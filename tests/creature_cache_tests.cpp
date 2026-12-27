@@ -244,6 +244,31 @@ int main() {
 		check(!CreatureCache::ValidateManifest(cacheDir, luaDir, "monsters"), "ValidateManifest returns false when schema version does not match");
 	}
 
+	// A Lua link can be retargeted without changing its size or mtime.
+	{
+		TemporaryDirectory temp;
+		const auto cacheDir = temp.path / "cache";
+		const auto luaDir = temp.path / "monsters";
+		const auto link = luaDir / "orc.lua";
+		std::filesystem::create_directories(luaDir);
+		temp.write("a/orc.lua", "lookType = 10");
+		temp.write("b/orc.lua", "lookType = 20");
+		const auto first = temp.path / "a/orc.lua";
+		const auto second = temp.path / "b/orc.lua";
+		std::filesystem::last_write_time(second, std::filesystem::last_write_time(first));
+		std::error_code ec;
+		std::filesystem::create_symlink(first, link, ec);
+		if (!ec) {
+			check(CreatureCache::SaveCache(cacheDir, luaDir, "monsters", {}), "save manifest for a linked Lua file");
+			check(CreatureCache::ValidateManifest(cacheDir, luaDir, "monsters"), "unchanged Lua link should hit the cache");
+			std::filesystem::remove(link);
+			std::filesystem::create_symlink(second, link);
+			check(!CreatureCache::ValidateManifest(cacheDir, luaDir, "monsters"), "a new Lua target must invalidate the cache even with matching metadata");
+		} else {
+			std::clog << "Skipping Lua link test: " << ec.message() << '\n';
+		}
+	}
+
 	// Test 8: Corrupted manifest JSON handling
 	{
 		TemporaryDirectory temp;

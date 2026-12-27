@@ -35,6 +35,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <stop_token>
 #include <typeinfo>
 
 #include <wx/choicdlg.h>
@@ -107,7 +108,10 @@ namespace {
 		bool invalid = false;
 	};
 
-	bool otbmFileIsComplete(const FileName& filename) {
+	bool otbmFileIsComplete(const FileName& filename, std::stop_token stop = {}) {
+		if (stop.stop_requested()) {
+			return false;
+		}
 		std::ifstream file(PathEncoding::FromUtf8(nstr(filename.GetFullPath())), std::ios::binary);
 		if (!file) {
 			return false;
@@ -117,6 +121,9 @@ namespace {
 		OtbmNodeBalance balance;
 		std::vector<char> buffer(1024 * 1024);
 		while (file) {
+			if (stop.stop_requested()) {
+				return false;
+			}
 			file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
 			balance.feed(reinterpret_cast<const uint8_t*>(buffer.data()), static_cast<size_t>(file.gcount()));
 		}
@@ -1277,13 +1284,31 @@ bool IOMapOTBM::loadMapData(Map& map, const FileName& filename) {
 		}
 		// Validate the complete node stream concurrently with decoding. This
 		// uses an independent file cursor and a bounded 1 MiB buffer.
+		std::stop_source validationStop;
 		std::future<bool> validation;
 		if (f.size() >= 8 * 1024 * 1024 && !memoryBudgetCheck && !hasItemIdCodec()) {
-			validation = std::async(std::launch::async | std::launch::deferred, [filename] {
-				return otbmFileIsComplete(filename);
+			validation = std::async(std::launch::async | std::launch::deferred, [filename, stop = validationStop.get_token()] {
+				return otbmFileIsComplete(filename, stop);
 			});
 		}
-		if (!loadMap(map, f)) {
+		const bool decoded = loadMap(map, f);
+		if (validation.valid()) {
+			// An async future joins on destruction. Stop at the next block on
+			// decode failure and keep the dialog alive during any pending I/O.
+			if (!decoded) {
+				validationStop.request_stop();
+			}
+			while (wxIsMainThread() && validation.wait_for(std::chrono::milliseconds(40)) == std::future_status::timeout) {
+				if (!g_gui.SetLoadIndeterminate(validationStop.stop_requested() ? "Stopping map validation..." : "Validating map...")) {
+					validationStop.request_stop();
+				}
+			}
+		}
+		if (!decoded) {
+			return false; // Preserve the decoder's original error.
+		}
+		if (validationStop.stop_requested()) {
+			error("Map loading was cancelled.");
 			return false;
 		}
 		if (!(validation.valid() ? validation.get() : otbmFileIsComplete(filename))) {

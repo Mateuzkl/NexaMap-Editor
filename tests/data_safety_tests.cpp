@@ -18,6 +18,7 @@
 #include "spawn_format.h"
 #include "sprite_appearances.h"
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -448,6 +449,19 @@ namespace {
 			IOMapOTBM reader(MapVersion { MAP_OTBM_4, CLIENT_VERSION_860 });
 			check(!reader.loadMapData(loaded, mapName(file)), "a tile area past the last floor must be refused");
 			check(reader.getError().Contains("floor"), "the refusal must say why");
+		}
+		// Both decoding and validation fail here. Preserve the first area's
+		// diagnostic even if the background validator sees an incomplete tail.
+		writeRawMap(file, {}, [](NodeFileWriteHandle& handle) { writeTileArea(handle, 16); });
+		auto large = readFile(file);
+		large.pop_back();
+		large.append(8 * 1024 * 1024, 'p');
+		writeFile(file, large);
+		{
+			Map invalid;
+			IOMapOTBM reader(MapVersion { MAP_OTBM_4, CLIENT_VERSION_860 });
+			check(!reader.loadMapData(invalid, mapName(file)), "stop background validation on a bad first area");
+			check(reader.getError().Contains("floor"), "validation must not replace the decoder error");
 		}
 		writeRawMap(file, {}, [&](NodeFileWriteHandle& handle) { writeTileArea(handle, 15); });
 		Map loaded;
@@ -1026,6 +1040,30 @@ namespace {
 		check(map.getTileCount() == count && map.getTile(stack)->isPZ(), "restore swapped tile");
 	}
 
+	void testSerialLuaProgress(const fs::path& root) {
+		const auto directory = root / "serial-lua";
+		fs::create_directories(directory);
+		writeFile(directory / "a.lua", "-- first file");
+		writeFile(directory / "b.lua", "-- second file");
+		CreatureDatabase database;
+		wxArrayString warnings;
+		wxString error;
+		bool intermediate = false;
+		const auto caller = std::this_thread::get_id();
+		auto progress = [&](const wxString& message) {
+			check(std::this_thread::get_id() == caller, "report Lua import progress on the caller thread");
+			if (message.Contains("0 / 2 Lua files")) {
+				// Exceed the 100 ms throttle without relying on disk speed.
+				std::this_thread::sleep_for(std::chrono::milliseconds(120));
+			}
+			if (message.Contains("1 / 2 Lua files")) {
+				intermediate = true;
+			}
+		};
+		check(database.importMonstersFromLuaDir(wxString::FromUTF8(directory.string()), error, warnings, progress, false), "import small Lua directory");
+		check(intermediate, "serial import reports progress before the final file");
+	}
+
 	void testLuaImportOrder(const fs::path& root) {
 		const auto directory = root / "lua-import";
 		fs::create_directories(directory);
@@ -1294,6 +1332,7 @@ int RunMultiplayerSessionTests(int argc, char** argv) {
 		testCaptureTakesStaleCreatures();
 		testPackedTileLifecycle(root);
 		testPackedFallbackAndDisposal();
+		testSerialLuaProgress(root);
 		testLuaImportOrder(root);
 		testUndoKeepsHouseMembership();
 		testCutSurvivesItsMap();

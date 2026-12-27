@@ -117,14 +117,19 @@ namespace {
 			if (filePath.extension() != ".lua") {
 				continue;
 			}
-			FileEntry entry;
-			// The iterator already yields children of the canonical root.
-			// Avoid opening every parent directory again for every Lua file.
-			const auto relUtf8 = filePath.lexically_relative(root).generic_u8string();
-			entry.relativePath = std::string(relUtf8.begin(), relUtf8.end());
-			if (entry.relativePath.empty()) {
+			// Resolve only file links. A new target can have the same size and
+			// timestamp. Keep its absolute path if it is on another volume.
+			const bool isLink = it->is_symlink(ec);
+			if (ec) {
 				continue;
 			}
+			const auto path = isLink ? std::filesystem::canonical(filePath, ec).lexically_proximate(root) : filePath.lexically_relative(root);
+			if (ec || path.empty()) {
+				continue;
+			}
+			FileEntry entry;
+			const auto relUtf8 = path.generic_u8string();
+			entry.relativePath = std::string(relUtf8.begin(), relUtf8.end());
 			entry.size = it->file_size(ec);
 			if (ec) {
 				entry.size = 0;
