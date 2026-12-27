@@ -244,25 +244,34 @@ int main() {
 		check(!CreatureCache::ValidateManifest(cacheDir, luaDir, "monsters"), "ValidateManifest returns false when schema version does not match");
 	}
 
-	// A Lua link can be retargeted without changing its size or mtime.
-	{
+	// Both a file and a containing directory can be retargeted without
+	// changing the Lua file's size, name or mtime.
+	for (const bool linkDirectory : { false, true }) {
 		TemporaryDirectory temp;
 		const auto cacheDir = temp.path / "cache";
 		const auto luaDir = temp.path / "monsters";
-		const auto link = luaDir / "orc.lua";
-		std::filesystem::create_directories(luaDir);
-		temp.write("a/orc.lua", "lookType = 10");
-		temp.write("b/orc.lua", "lookType = 20");
-		const auto first = temp.path / "a/orc.lua";
-		const auto second = temp.path / "b/orc.lua";
+		const auto link = luaDir / (linkDirectory ? "group" : "orc.lua");
+		temp.write("monsters/other/dragon.lua");
+		temp.write("a/nested/orc.lua", "lookType = 10");
+		temp.write("b/nested/orc.lua", "lookType = 20");
+		const auto first = temp.path / "a/nested/orc.lua";
+		const auto second = temp.path / "b/nested/orc.lua";
 		std::filesystem::last_write_time(second, std::filesystem::last_write_time(first));
 		std::error_code ec;
-		std::filesystem::create_symlink(first, link, ec);
+		auto linkTo = [&](const auto& file) {
+			if (linkDirectory) {
+				std::filesystem::create_directory_symlink(file.parent_path().parent_path(), link, ec);
+			} else {
+				std::filesystem::create_symlink(file, link, ec);
+			}
+		};
+		linkTo(first);
 		if (!ec) {
 			check(CreatureCache::SaveCache(cacheDir, luaDir, "monsters", {}), "save manifest for a linked Lua file");
 			check(CreatureCache::ValidateManifest(cacheDir, luaDir, "monsters"), "unchanged Lua link should hit the cache");
 			std::filesystem::remove(link);
-			std::filesystem::create_symlink(second, link);
+			linkTo(second);
+			check(!ec, "retarget the Lua link");
 			check(!CreatureCache::ValidateManifest(cacheDir, luaDir, "monsters"), "a new Lua target must invalidate the cache even with matching metadata");
 		} else {
 			std::clog << "Skipping Lua link test: " << ec.message() << '\n';

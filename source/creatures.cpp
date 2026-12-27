@@ -31,6 +31,7 @@
 #include <future>
 #include <iostream>
 #include <map>
+#include <system_error>
 #include <thread>
 
 CreatureDatabase g_creatures;
@@ -676,7 +677,16 @@ static bool importLuaDirectory(
 		const unsigned workerCount = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
 		std::vector<std::future<void>> workers;
 		for (unsigned i = 0; i < workerCount; ++i) {
-			workers.emplace_back(std::async(std::launch::async | std::launch::deferred, readSources));
+			try {
+				workers.emplace_back(std::async(std::launch::async, readSources));
+			} catch (const std::system_error& exception) {
+				if (workers.empty()) {
+					error = "Could not start a Lua import worker: " + wxString::FromUTF8(exception.what());
+					return false;
+				}
+				// The existing workers can finish the shared queue.
+				break;
+			}
 		}
 		for (auto& worker : workers) {
 			while (worker.wait_for(std::chrono::milliseconds(75)) == std::future_status::timeout) {

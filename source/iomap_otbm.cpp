@@ -36,6 +36,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <stop_token>
+#include <system_error>
 #include <typeinfo>
 
 #include <wx/choicdlg.h>
@@ -1287,9 +1288,14 @@ bool IOMapOTBM::loadMapData(Map& map, const FileName& filename) {
 		std::stop_source validationStop;
 		std::future<bool> validation;
 		if (f.size() >= 8 * 1024 * 1024 && !memoryBudgetCheck && !hasItemIdCodec()) {
-			validation = std::async(std::launch::async | std::launch::deferred, [filename, stop = validationStop.get_token()] {
-				return otbmFileIsComplete(filename, stop);
-			});
+			try {
+				validation = std::async(std::launch::async, [filename, stop = validationStop.get_token()] {
+					return otbmFileIsComplete(filename, stop);
+				});
+			} catch (const std::system_error& exception) {
+				error("Could not start map validation: %s", wxString::FromUTF8(exception.what()));
+				return false;
+			}
 		}
 		const bool decoded = loadMap(map, f);
 		if (validation.valid()) {
@@ -1918,25 +1924,26 @@ bool IOMapOTBM::loadMap(Map& map, NodeFileReadHandle& f) {
 	// owns the unpublished map and the stream until the future is joined.
 	// Custom conversion callbacks retain their original calling thread.
 	context.background = true;
-	auto task = std::async(std::launch::async | std::launch::deferred, [&] {
-		return readMapNodes(mapHeaderNode, map, context);
-	});
-	for (;;) {
-		const auto status = task.wait_for(std::chrono::milliseconds(40));
-		if (status == std::future_status::deferred) {
-			context.background = false;
-		}
-		if (status != std::future_status::timeout) {
-			break;
-		}
+	std::future<bool> task;
+	try {
+		task = std::async(std::launch::async, [&] {
+			return readMapNodes(mapHeaderNode, map, context);
+		});
+	} catch (const std::system_error& exception) {
+		error("Could not start map decoding: %s", wxString::FromUTF8(exception.what()));
+		return false;
+	}
+	while (task.wait_for(std::chrono::milliseconds(40)) == std::future_status::timeout) {
 		if (!g_gui.SetLoadDone(context.progress.load(std::memory_order_relaxed))) {
 			context.cancelled.store(true, std::memory_order_relaxed);
-			task.wait();
-			error("Map loading was cancelled.");
-			return false;
 		}
 	}
-	return task.get();
+	const bool decoded = task.get();
+	if (context.cancelled.load(std::memory_order_relaxed)) {
+		error("Map loading was cancelled.");
+		return false;
+	}
+	return decoded;
 }
 
 bool IOMapOTBM::readMapNodes(BinaryNode* mapHeaderNode, Map& map, LoadContext& context) {
