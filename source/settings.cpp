@@ -410,9 +410,9 @@ void Settings::IO(IOMode mode) {
 	String(NUMERICAL_HOTKEYS, "none:{}\nnone:{}\nnone:{}\nnone:{}\nnone:{}\nnone:{}\nnone:{}\nnone:{}\nnone:{}\nnone:{}\n");
 
 	Int(SHOW_TOOLBAR_STANDARD, 1);
-	Int(SHOW_TOOLBAR_BRUSHES, 0);
-	Int(SHOW_TOOLBAR_POSITION, 0);
-	Int(SHOW_TOOLBAR_SIZES, 0);
+	Int(SHOW_TOOLBAR_BRUSHES, 1);
+	Int(SHOW_TOOLBAR_POSITION, 1);
+	Int(SHOW_TOOLBAR_SIZES, 1);
 	String(TOOLBAR_STANDARD_LAYOUT, "");
 	String(TOOLBAR_BRUSHES_LAYOUT, "");
 	String(TOOLBAR_POSITION_LAYOUT, "");

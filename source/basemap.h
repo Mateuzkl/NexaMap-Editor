@@ -122,6 +122,10 @@ public:
 	// Assigns a tile, it might seem pointless to provide position, but it is not, as the passed tile may be nullptr
 	// Direct overload: assigns the tile straight into an already-resolved TileLocation, skipping the QTree traversal.
 	void setTile(TileLocation* location, Tile* newtile, bool remove = false);
+	// Takes ownership of a newly decoded tile before any external pointers
+	// escape. All regular edits continue to install stable Tile objects.
+	void installLoadedTile(std::unique_ptr<Tile> tile);
+	bool tryInstallPackedTile(TileLocation& location, const Tile& source);
 	void setTile(int _x, int _y, int _z, Tile* newtile, bool remove = false);
 	void setTile(const Position& pos, Tile* newtile, bool remove = false) {
 		setTile(pos.x, pos.y, pos.z, newtile, remove);
@@ -167,7 +171,7 @@ protected:
 	template <typename Fn>
 	static void forEachFloorTileLocation(Floor& floor, Fn& fn) {
 		for (TileLocation& location : floor.locs) {
-			if (location.get()) {
+			if (location.hasTile()) {
 				fn(&location);
 			}
 		}

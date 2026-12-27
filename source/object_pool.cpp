@@ -28,261 +28,129 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
-#include <bit>
 #include <cassert>
 #include <cstddef>
-#include <cstdint>
 #include <mutex>
-#include <thread>
-#include <vector>
+#include <new>
 
 namespace {
-	constexpr std::size_t kAlignment = alignof(std::max_align_t);
-	static_assert(std::has_single_bit(kAlignment), "pool alignment must be a power of two");
+	// Each allocation has exactly one owner. Slabs keep independent free lists
+	// so closing a map can return empty slabs even while other tabs are live.
+	constexpr std::size_t kSlabBytes = 1024 * 1024;
+	constexpr std::array<std::size_t, 18> kClassSizes {
+		32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256,
+		320, 384, 448, 512, 768, 1024, 1152
+	};
+	struct Slab;
+	union alignas(std::max_align_t) AllocationHeader {
+		Slab* owner;
+		AllocationHeader* next;
+	};
+	static_assert(sizeof(Floor) + sizeof(AllocationHeader) <= kClassSizes.back());
+	static_assert(16 % alignof(AllocationHeader) == 0);
 
-	constexpr uint32_t kMagic = 0x524D4550; // "RMEP"
-	constexpr uint16_t kFallbackClass = 0xFFFF;
-
-	// Total block sizes including AllocationHeader. These cover Item subclasses,
-	// Tile, and Floor while preserving a safe heap fallback for larger objects.
-	constexpr std::array<std::size_t, 17> kClassSizes = {
-		32, 48, 64, 80,
-		96, 112, 128, 160,
-		192, 224, 256, 320,
-		384, 512, 768, 1024, 1152
+	struct Bucket;
+	struct Slab {
+		explicit Slab(Bucket& parent) :
+			bucket(parent) { }
+		Bucket& bucket;
+		Slab* previous = nullptr;
+		Slab* next = nullptr;
+		AllocationHeader* free = nullptr;
+		size_t used = 0;
+		size_t live = 0;
+		alignas(std::max_align_t) std::byte data[kSlabBytes];
 	};
 
-	constexpr std::size_t kClassCount = kClassSizes.size();
-	constexpr std::size_t kMaxClassSize = 1152;
-	static_assert(kClassSizes[kClassCount - 1] == kMaxClassSize, "max class size must match the largest pool class");
+	struct Bucket {
+		// Loading, selection and deferred disposal may run on different
+		// threads. Never place a pointer into a queue that outlives its slab.
+		std::mutex mutex;
+		Slab* available = nullptr;
 
-	constexpr std::size_t kSlabBytes = 4 * 1024 * 1024;
-	constexpr std::size_t kMinBlocksPerSlab = 64;
-
-	struct alignas(std::max_align_t) AllocationHeader {
-		uint32_t magic;
-		uint16_t classIndex;
-		uint16_t reserved;
-	};
-
-	static_assert(sizeof(AllocationHeader) <= 32, "unexpected pool allocation header size");
-	// Keep 4x4 floors pooled after adding CPU revision/ownership metadata.
-	static_assert(sizeof(Floor) + sizeof(AllocationHeader) <= kMaxClassSize, "Floor no longer fits the object pool");
-
-	struct FreeNode {
-		FreeNode* next;
-	};
-
-	constexpr std::size_t alignUp(std::size_t value, std::size_t alignment) noexcept {
-		return (value + alignment - 1) & ~(alignment - 1);
-	}
-
-	constexpr std::size_t kLookupCount = kMaxClassSize / kAlignment + 1;
-
-	constexpr std::array<uint16_t, kLookupCount> makeClassLookup() {
-		std::array<uint16_t, kLookupCount> lookup {};
-
-		for (std::size_t unit = 0; unit < kLookupCount; ++unit) {
-			const std::size_t bytes = unit * kAlignment;
-
-			auto sit = std::find_if(kClassSizes.begin(), kClassSizes.end(), [bytes](std::size_t size) {
-				return bytes <= size;
-			});
-			uint16_t selected = static_cast<uint16_t>(sit != kClassSizes.end() ? static_cast<uint16_t>(sit - kClassSizes.begin()) : kFallbackClass);
-
-			lookup[unit] = selected;
+		void prepend(Slab* slab) noexcept {
+			slab->next = available;
+			if (available) {
+				available->previous = slab;
+			}
+			available = slab;
 		}
 
-		return lookup;
-	}
-
-	constexpr auto kClassLookup = makeClassLookup();
-
-	uint16_t classForPayloadSize(std::size_t payloadSize) noexcept {
-		const std::size_t totalSize = alignUp(
-			sizeof(AllocationHeader) + std::max<std::size_t>(payloadSize, 1),
-			kAlignment
-		);
-
-		if (totalSize > kMaxClassSize) {
-			return kFallbackClass;
+		void unlink(Slab* slab) noexcept {
+			if (slab->previous) {
+				slab->previous->next = slab->next;
+			} else {
+				available = slab->next;
+			}
+			if (slab->next) {
+				slab->next->previous = slab->previous;
+			}
+			slab->next = slab->previous = nullptr;
 		}
 
-		return kClassLookup[totalSize / kAlignment];
-	}
-
-	void* allocateFallback(std::size_t payloadSize) {
-		const std::size_t totalSize = alignUp(
-			sizeof(AllocationHeader) + std::max<std::size_t>(payloadSize, 1),
-			kAlignment
-		);
-
-		auto* header = static_cast<AllocationHeader*>(::operator new(totalSize));
-		header->magic = kMagic;
-		header->classIndex = kFallbackClass;
-		header->reserved = 0;
-		return header + 1;
-	}
-
-	void deallocateFallback(AllocationHeader* header) noexcept {
-		::operator delete(header);
-	}
-
-	class SmallObjectPool {
-	public:
-		void bindOwnerThread() noexcept {
-			std::scoped_lock const lock(ownerMutex_);
-
-			const auto currentThread = std::this_thread::get_id();
-			if (!ownerSet_.load(std::memory_order_relaxed)) {
-				ownerThread_ = currentThread;
-				ownerSet_.store(true, std::memory_order_release);
-				return;
+		void* allocate(size_t blockSize) {
+			std::scoped_lock lock(mutex);
+			if (!available) {
+				prepend(new Slab(*this));
 			}
-
-			if (ownerThread_ != currentThread) {
-				// A different owner falls back to the regular heap instead of crashing debug builds.
-				return;
+			Slab* slab = available;
+			auto* header = slab->free;
+			if (header) {
+				slab->free = header->next;
+			} else {
+				header = ::new (slab->data + slab->used) AllocationHeader;
+				slab->used += blockSize;
 			}
-		}
-
-		void* allocate(std::size_t payloadSize) {
-			const uint16_t cls = classForPayloadSize(payloadSize);
-			if (cls == kFallbackClass) {
-				return allocateFallback(payloadSize);
+			header->owner = slab;
+			++slab->live;
+			if (!slab->free && slab->used + blockSize > kSlabBytes) {
+				unlink(slab);
 			}
-
-			if (!becomeOwnerOrIsOwner()) {
-				return allocateFallback(payloadSize);
-			}
-
-			FreeNode* node = localFreeLists_[cls];
-			if (!node) {
-				drainRemoteIntoEmptyLocal(cls);
-				node = localFreeLists_[cls];
-
-				if (!node) {
-					refill(cls);
-					node = localFreeLists_[cls];
-				}
-			}
-
-			localFreeLists_[cls] = node->next;
-
-			auto* header = reinterpret_cast<AllocationHeader*>(node);
-			header->magic = kMagic;
-			header->classIndex = cls;
-			header->reserved = 0;
 			return header + 1;
 		}
 
-		void deallocate(void* ptr) noexcept {
-			if (!ptr) {
-				return;
+		void release(Slab* slab, AllocationHeader* header) noexcept {
+			std::unique_lock lock(mutex);
+			assert(slab->live > 0);
+			if (!slab->previous && slab != available) {
+				prepend(slab); // previously full
 			}
-
-			auto* header = static_cast<AllocationHeader*>(ptr) - 1;
-			if (header->magic != kMagic) {
-				assert(false && "invalid pooled object pointer");
-				return;
+			header->next = slab->free;
+			slab->free = header;
+			if (--slab->live == 0 && (slab != available || slab->next)) {
+				unlink(slab);
+				lock.unlock();
+				delete slab;
 			}
-
-			const uint16_t cls = header->classIndex;
-			if (cls == kFallbackClass) {
-				deallocateFallback(header);
-				return;
-			}
-
-			if (cls >= kClassCount) {
-				assert(false && "invalid pooled object size class");
-				return;
-			}
-
-			auto* node = reinterpret_cast<FreeNode*>(header);
-			if (isCurrentThreadOwner()) {
-				node->next = localFreeLists_[cls];
-				localFreeLists_[cls] = node;
-				return;
-			}
-
-			std::scoped_lock const lock(remoteMutex_);
-			node->next = remoteFreeLists_[cls];
-			remoteFreeLists_[cls] = node;
+			// Retain at most one empty slab per size to avoid churn when
+			// decoding a run of transient objects of the same size.
 		}
-
-	private:
-		bool becomeOwnerOrIsOwner() {
-			if (!ownerSet_.load(std::memory_order_acquire)) {
-				std::scoped_lock const lock(ownerMutex_);
-				if (!ownerSet_.load(std::memory_order_relaxed)) {
-					ownerThread_ = std::this_thread::get_id();
-					ownerSet_.store(true, std::memory_order_release);
-					return true;
-				}
-			}
-
-			return ownerThread_ == std::this_thread::get_id();
-		}
-
-		bool isCurrentThreadOwner() const noexcept {
-			return ownerSet_.load(std::memory_order_acquire) && ownerThread_ == std::this_thread::get_id();
-		}
-
-		void drainRemoteIntoEmptyLocal(uint16_t cls) {
-			assert(localFreeLists_[cls] == nullptr);
-
-			std::scoped_lock const lock(remoteMutex_);
-			localFreeLists_[cls] = remoteFreeLists_[cls];
-			remoteFreeLists_[cls] = nullptr;
-		}
-
-		void refill(uint16_t cls) {
-			const std::size_t blockSize = kClassSizes[cls];
-			const std::size_t blockCount = std::max<std::size_t>(
-				kMinBlocksPerSlab,
-				kSlabBytes / blockSize
-			);
-			const std::size_t slabSize = blockCount * blockSize;
-
-			slabs_.reserve(slabs_.size() + 1);
-			auto* slab = static_cast<unsigned char*>(::operator new(slabSize));
-			slabs_.push_back(slab);
-
-			for (std::size_t i = 0; i < blockCount; ++i) {
-				auto* node = reinterpret_cast<FreeNode*>(slab + i * blockSize);
-				node->next = localFreeLists_[cls];
-				localFreeLists_[cls] = node;
-			}
-		}
-
-		std::atomic<bool> ownerSet_ { false };
-		std::mutex ownerMutex_;
-		std::thread::id ownerThread_;
-
-		std::array<FreeNode*, kClassCount> localFreeLists_ {};
-		std::array<FreeNode*, kClassCount> remoteFreeLists_ {};
-		std::mutex remoteMutex_;
-		std::vector<void*> slabs_;
 	};
-
-	SmallObjectPool& pooledObjectResource() {
-		// Intentional process-lifetime slabs: global registries and buffers may
-		// still own pooled objects after the app's disposal queue has drained.
-		// Do not free this pool without accounting for those global owners too.
-		static auto* pool = new SmallObjectPool();
-		return *pool;
-	}
 }
 
 void* rme::allocatePooledObject(std::size_t size) {
-	return pooledObjectResource().allocate(size);
+	if (size > kClassSizes.back() - sizeof(AllocationHeader)) {
+		if (size > SIZE_MAX - sizeof(AllocationHeader)) {
+			throw std::bad_alloc();
+		}
+		auto* header = ::new (::operator new(size + sizeof(AllocationHeader))) AllocationHeader;
+		header->owner = nullptr;
+		return header + 1;
+	}
+	// Buckets remain valid for global objects destroyed after the GUI.
+	static auto* buckets = new std::array<Bucket, kClassSizes.size()>();
+	const auto it = std::lower_bound(kClassSizes.begin(), kClassSizes.end(), size + sizeof(AllocationHeader));
+	return (*buckets)[it - kClassSizes.begin()].allocate(*it);
 }
 
 void rme::deallocatePooledObject(void* ptr) noexcept {
-	pooledObjectResource().deallocate(ptr);
-}
-
-void rme::bindPooledObjectOwnerThread() noexcept {
-	pooledObjectResource().bindOwnerThread();
+	if (!ptr) {
+		return;
+	}
+	auto* header = static_cast<AllocationHeader*>(ptr) - 1;
+	if (Slab* slab = header->owner) {
+		slab->bucket.release(slab, header);
+	} else {
+		::operator delete(header);
+	}
 }

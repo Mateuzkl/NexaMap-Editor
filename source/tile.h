@@ -22,6 +22,7 @@
 #include "item.h"
 #include "map_region.h"
 #include <algorithm>
+#include <memory>
 #include <set>
 #include <unordered_set>
 
@@ -47,7 +48,74 @@ enum : uint8_t {
 	INVALID_MINIMAP_COLOR = 0xFF
 };
 
+// A std::set allocates its sentinel even when empty on MSVC. Keep the
+// ordered set semantics for serialization, but allocate only on first use.
+class TileZones {
+	using Set = std::set<unsigned int>;
+	std::unique_ptr<Set> values;
+
+	const Set& view() const {
+		static const Set emptySet;
+		return values ? *values : emptySet;
+	}
+
+public:
+	using value_type = Set::value_type;
+	using const_iterator = Set::const_iterator;
+	using iterator = const_iterator;
+
+	TileZones() = default;
+	TileZones(const TileZones& other) {
+		*this = other;
+	}
+	TileZones& operator=(const TileZones& other) {
+		values = other.empty() ? nullptr : std::make_unique<Set>(*other.values);
+		return *this;
+	}
+	TileZones& operator=(Set&& incoming) {
+		values = incoming.empty() ? nullptr : std::make_unique<Set>(std::move(incoming));
+		return *this;
+	}
+	bool empty() const {
+		return !values || values->empty();
+	}
+	size_t size() const {
+		return values ? values->size() : 0;
+	}
+	const_iterator begin() const {
+		return view().begin();
+	}
+	const_iterator end() const {
+		return view().end();
+	}
+	const_iterator find(unsigned id) const {
+		return view().find(id);
+	}
+	auto insert(unsigned id) {
+		if (!values) {
+			values = std::make_unique<Set>();
+		}
+		return values->insert(id);
+	}
+	size_t erase(unsigned id) {
+		if (!values || !values->erase(id)) {
+			return 0;
+		}
+		if (values->empty()) {
+			clear();
+		}
+		return 1;
+	}
+	void clear() {
+		values.reset();
+	}
+};
+
 class Tile {
+	friend class TileLocation;
+	friend class TileReadView;
+	friend class BaseMap;
+
 public: // Members
 	TileLocation* location;
 	Item* ground;
@@ -55,7 +123,7 @@ public: // Members
 	Creature* creature;
 	Spawn* spawn;
 	uint32_t house_id; // House id for this tile (pointer not safe)
-	std::set<unsigned int> zones;
+	TileZones zones;
 
 public:
 	static void* operator new(size_t size);
@@ -324,6 +392,22 @@ private:
 	Tile(const Tile& tile); // No copy
 	Tile& operator=(const Tile& i); // Can't copy
 	Tile& operator==(const Tile& i); // Can't compare
+};
+
+// Scratch for non-owning reads of packed tiles. A returned tile is only
+// valid until the next read on this view. Never hand it to an edit or undo.
+class TileReadView {
+public:
+	TileReadView();
+	~TileReadView();
+	TileReadView(const TileReadView&) = delete;
+	TileReadView& operator=(const TileReadView&) = delete;
+	const Tile* read(const TileLocation& location);
+	Tile* forDrawing(TileLocation& location, bool animate);
+
+private:
+	Tile scratch;
+	Item items[PackedTileItems::Capacity];
 };
 
 bool tilePositionLessThan(const Tile* a, const Tile* b);

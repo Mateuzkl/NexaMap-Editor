@@ -56,8 +56,9 @@ ItemIdConversionPreview AnalyzeItemIdConversion(const Map& map, ItemIdMapping::D
 		}
 	};
 
+	TileReadView view;
 	for (MapIterator iterator = const_cast<Map&>(map).begin(); iterator != const_cast<Map&>(map).end(); ++iterator) {
-		const Tile* tile = (*iterator)->get();
+		const Tile* tile = view.read(**iterator);
 		if (!tile) {
 			continue;
 		}

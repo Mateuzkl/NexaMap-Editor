@@ -74,6 +74,14 @@ enum SplashType {
 IMPLEMENT_INCREMENT_OP(SplashType)
 
 class Item : public ItemAttributes {
+	friend class TileLocation;
+	friend class TileReadView;
+	// Packed records have no subtype semantics. Restoring them must not
+	// reinterpret their IDs through a different tab's current catalog.
+	Item() :
+		id(0), subtype(1), subtypeKinds(0), subtypeAttributes(0),
+		selected(false), frame(0), last_ready_frame(-1) { }
+
 protected:
 	// Keep subtype semantics stable when an item's ID is converted or reinterpreted.
 	enum SubtypeKind : uint8_t {

@@ -142,8 +142,9 @@ void IOMinimap::readBlocks() {
 	Map& map = m_editor->getMap();
 
 	int tiles_iterated = 0;
+	TileReadView view;
 	for (auto it = map.begin(); it != map.end(); ++it) {
-		Tile* tile = (*it)->get();
+		const Tile* tile = view.read(**it);
 
 		if (m_updateLoadbar) {
 			++tiles_iterated;
@@ -226,8 +227,9 @@ bool IOMinimap::exportMinimap(const std::string& directory, const std::string& n
 	}
 
 	int tiles_iterated = 0;
+	TileReadView view;
 	for (auto it = map.begin(); it != map.end(); ++it) {
-		Tile* tile = (*it)->get();
+		const Tile* tile = view.read(**it);
 
 		if (m_updateLoadbar) {
 			++tiles_iterated;
@@ -276,7 +278,7 @@ bool IOMinimap::exportMinimap(const std::string& directory, const std::string& n
 		std::vector<uint8_t> pixels(static_cast<size_t>(width) * height * 3, 0);
 
 		for (auto it = map.begin(); it != map.end(); ++it) {
-			Tile* tile = (*it)->get();
+			const Tile* tile = view.read(**it);
 			if (!tile || tile->getZ() != z || (!tile->ground && tile->items.empty())) {
 				continue;
 			}

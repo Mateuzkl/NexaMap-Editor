@@ -188,6 +188,7 @@ bool MinimapPageCache::uploadPage(Page& page, const PixelResolver& resolvePixel)
 	const int pageEndY = std::min(mapHeight, originY + PageSize);
 	const int nodeStartX = originX & ~3;
 	const int nodeStartY = originY & ~3;
+	TileReadView view;
 	for (int nodeX = nodeStartX; nodeX < pageEndX; nodeX += 4) {
 		for (int nodeY = nodeStartY; nodeY < pageEndY; nodeY += 4) {
 			QTreeNode* node = map->getLeaf(nodeX, nodeY);
@@ -205,7 +206,7 @@ bool MinimapPageCache::uploadPage(Page& page, const PixelResolver& resolvePixel)
 						continue;
 					}
 					TileLocation* location = node->getTile(localX, localY, page.floor);
-					const Tile* tile = location ? location->get() : nullptr;
+					const Tile* tile = location ? view.read(*location) : nullptr;
 					if (!tile) {
 						continue;
 					}

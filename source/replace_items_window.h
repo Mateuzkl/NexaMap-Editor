@@ -101,6 +101,11 @@ struct ItemFinder {
 		}
 	}
 
+	// Only tiles about to be replaced need to leave their compact form.
+	bool canSkipPacked(const TileLocation& location) const {
+		return exceeded || !location.packedContains(itemid);
+	}
+
 	std::vector<std::pair<Tile*, Item*>> result;
 
 private:

@@ -38,8 +38,7 @@ void BaseMap::clear(bool del) {
 	MapChunkRevisionTracker::Batch chunkBatch(chunkRevisionTracker);
 	PositionVector pos_vec;
 	for (MapIterator map_iter = begin(); map_iter != end(); ++map_iter) {
-		Tile* t = (*map_iter)->get();
-		pos_vec.push_back(t->getPosition());
+		pos_vec.push_back((*map_iter)->getPosition());
 	}
 	for (auto pos_iter = pos_vec.begin(); pos_iter != pos_vec.end(); ++pos_iter) {
 		setTile(*pos_iter, nullptr, del);
@@ -111,6 +110,21 @@ TileLocation* BaseMap::createTileL(const Position& pos) {
 	return createTileL(pos.x, pos.y, pos.z);
 }
 
+bool BaseMap::tryInstallPackedTile(TileLocation& location, const Tile& source) {
+	if (!location.packLoaded(source)) {
+		return false;
+	}
+	++tilecount;
+	return true;
+}
+
+void BaseMap::installLoadedTile(std::unique_ptr<Tile> tile) {
+	TileLocation* location = tile->getLocation();
+	if (!tryInstallPackedTile(*location, *tile)) {
+		setTile(location, tile.release());
+	}
+}
+
 void BaseMap::setTile(TileLocation* location, Tile* newtile, bool remove) {
 	if (!location) {
 		throw std::invalid_argument("BaseMap::setTile requires a tile location");
@@ -119,6 +133,19 @@ void BaseMap::setTile(TileLocation* location, Tile* newtile, bool remove) {
 	ASSERT(!newtile || newtile->getY() == location->getY());
 	ASSERT(!newtile || newtile->getZ() == location->getZ());
 
+	if (location->isPacked()) {
+		// No old pointer has escaped, and packed records have no unique IDs.
+		// Replacing one can discard its inline data without expanding it.
+		location->tile = newtile;
+		location->packedCount = 0;
+		location->markRenderChunkChanged();
+		if (newtile) {
+			updateUniqueIds(nullptr, newtile);
+		} else {
+			--tilecount;
+		}
+		return;
+	}
 	Tile* old = location->tile;
 	location->tile = newtile;
 	location->markTileReplacement(old, newtile);
@@ -143,16 +170,7 @@ void BaseMap::setTile(int x, int y, int z, Tile* newtile, bool remove) {
 	ASSERT(!newtile || newtile->getY() == int(y));
 	ASSERT(!newtile || newtile->getZ() == int(z));
 
-	QTreeNode* leaf = root.getLeafForce(x, y);
-	Tile* old = leaf->setTile(x, y, z, newtile);
-
-	if ((remove && old) || newtile) {
-		updateUniqueIds(remove ? old : nullptr, newtile);
-	}
-
-	if (remove) {
-		std::unique_ptr<Tile> { old };
-	}
+	setTile(createTileL(x, y, z), newtile, remove);
 }
 
 Tile* BaseMap::swapTile(int x, int y, int z, Tile* newtile, MapChunkChange change) {
@@ -221,7 +239,7 @@ MapIterator BaseMap::begin() {
 							for (it.local_i = 0; it.local_i < MAP_LAYERS; ++it.local_i) {
 								// printf("\tit(%d;%d;%d)\n", it.local_x, it.local_y, it.local_z);
 								TileLocation& t = floor->locs[it.local_i];
-								if (t.get()) {
+								if (t.hasTile()) {
 									// printf("return it\n");
 									it.current_tile = &t;
 									return it;
@@ -290,7 +308,7 @@ MapIterator& MapIterator::operator++() {
 							for (; local_i < MAP_LAYERS; ++local_i) {
 								// printf("\t\tIterating over Y:%d of %p\n", local_y, child);
 								TileLocation& t = floor->locs[local_i];
-								if (t.get()) {
+								if (t.hasTile()) {
 									if (increased) {
 										// printf("Modified %p to %p\n", current_tile, t);
 										current_tile = &t;

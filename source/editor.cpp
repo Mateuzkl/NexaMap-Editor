@@ -1016,9 +1016,8 @@ void Editor::clearInvalidHouseTiles(bool showdialog) {
 			g_gui.SetLoadDone(int(tiles_done / double(map.tilecount) * 100.0));
 		}
 
-		Tile* tile = (*map_iter)->get();
-		ASSERT(tile);
-		if (tile->isHouseTile()) {
+		Tile* tile = (*map_iter)->expandedTile();
+		if (tile && tile->isHouseTile()) {
 			if (houses.getHouse(tile->getHouseID()) == nullptr) {
 				tile->setHouse(nullptr);
 			}
@@ -1123,9 +1122,9 @@ void Editor::clearModifiedTileState(bool showdialog) {
 			g_gui.SetLoadDone(int(tiles_done / double(map.tilecount) * 100.0));
 		}
 
-		Tile* tile = (*map_iter)->get();
-		ASSERT(tile);
-		tile->unmodify();
+		if (Tile* tile = (*map_iter)->expandedTile()) {
+			tile->unmodify();
+		}
 		++tiles_done;
 	}
 

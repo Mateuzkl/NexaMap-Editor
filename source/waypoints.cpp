@@ -256,7 +256,7 @@ const Waypoint* Waypoints::getWaypoint(const TileLocation* location) const {
 	if (!location) {
 		return nullptr;
 	}
-	const auto found = waypointByPosition_.find(location->position);
+	const auto found = waypointByPosition_.find(location->getPosition());
 	if (found == waypointByPosition_.end()) {
 		return nullptr;
 	}

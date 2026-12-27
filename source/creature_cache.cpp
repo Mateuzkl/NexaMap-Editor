@@ -89,6 +89,7 @@ namespace {
 	/// Collect sorted file entries from a Lua directory.
 	struct FileEntry {
 		std::string relativePath;
+		std::string linkTarget;
 		uintmax_t size;
 		int64_t modifiedTime; // Portable time_since_epoch in seconds
 
@@ -104,11 +105,23 @@ namespace {
 		}
 		const auto root = std::filesystem::weakly_canonical(luaDir);
 		std::error_code ec;
+		int linkedDirectoryDepth = -1;
 		for (auto it = std::filesystem::recursive_directory_iterator(root, std::filesystem::directory_options::follow_directory_symlink, ec);
 			 it != std::filesystem::recursive_directory_iterator();
 			 it.increment(ec)) {
 			if (ec) {
 				break;
+			}
+			// Keep the outermost link active through nested subdirectories,
+			// then return to lexical paths as soon as we visit a sibling.
+			if (it.depth() <= linkedDirectoryDepth) {
+				linkedDirectoryDepth = -1;
+			}
+			if (it->is_directory(ec)) {
+				if (linkedDirectoryDepth < 0 && it->is_symlink(ec)) {
+					linkedDirectoryDepth = it.depth();
+				}
+				continue;
 			}
 			if (!it->is_regular_file(ec) || ec) {
 				continue;
@@ -117,11 +130,24 @@ namespace {
 			if (filePath.extension() != ".lua") {
 				continue;
 			}
-			FileEntry entry;
-			const auto relUtf8 = std::filesystem::relative(filePath, root, ec).generic_u8string();
-			entry.relativePath = std::string(relUtf8.begin(), relUtf8.end());
+			const bool linked = linkedDirectoryDepth >= 0 || it->is_symlink(ec);
 			if (ec) {
 				continue;
+			}
+			const auto path = filePath.lexically_relative(root);
+			if (path.empty()) {
+				continue;
+			}
+			FileEntry entry;
+			const auto relUtf8 = path.generic_u8string();
+			entry.relativePath = std::string(relUtf8.begin(), relUtf8.end());
+			if (linked) {
+				// Keep the alias for import order as well as the resolved target.
+				const auto target = std::filesystem::canonical(filePath, ec);
+				if (ec) {
+					continue;
+				}
+				entry.linkTarget = pathToUtf8(target);
 			}
 			entry.size = it->file_size(ec);
 			if (ec) {
@@ -152,6 +178,9 @@ namespace {
 		for (const auto& entry : entries) {
 			nlohmann::json file;
 			file["path"] = entry.relativePath;
+			if (!entry.linkTarget.empty()) {
+				file["target"] = entry.linkTarget;
+			}
 			file["size"] = entry.size;
 			file["modifiedAt"] = entry.modifiedTime;
 			files.push_back(std::move(file));
