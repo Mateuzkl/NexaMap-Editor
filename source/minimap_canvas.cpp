@@ -325,6 +325,7 @@ void MinimapCanvas::RenderMapBitmap(Editor& editor, const wxSize& size, double p
 	const int mapWidth = editor.map.getWidth();
 	const int mapHeight = editor.map.getHeight();
 	uint8_t lastColour = 0;
+	TileReadView view;
 
 	if (pixelsPerTile < 1.0) {
 		for (int screenY = 0; screenY < size.y; ++screenY) {
@@ -337,7 +338,8 @@ void MinimapCanvas::RenderMapBitmap(Editor& editor, const wxSize& size, double p
 				if (mapX < 0 || mapX > mapWidth) {
 					continue;
 				}
-				Tile* tile = editor.map.getTile(mapX, mapY, floor);
+				const auto* location = editor.map.getTileL(mapX, mapY, floor);
+				const Tile* tile = location ? view.read(*location) : nullptr;
 				const uint8_t colour = tile ? tile->getMiniMapColor() : 0;
 				if (colour == 0) {
 					continue;
@@ -359,7 +361,8 @@ void MinimapCanvas::RenderMapBitmap(Editor& editor, const wxSize& size, double p
 		for (int mapY = firstY; mapY <= lastY; ++mapY) {
 			const int screenY = static_cast<int>(std::floor((mapY - renderedStartY_) * pixelsPerTile));
 			for (int mapX = firstX; mapX <= lastX; ++mapX) {
-				Tile* tile = editor.map.getTile(mapX, mapY, floor);
+				const auto* location = editor.map.getTileL(mapX, mapY, floor);
+				const Tile* tile = location ? view.read(*location) : nullptr;
 				const uint8_t colour = tile ? tile->getMiniMapColor() : 0;
 				if (colour == 0) {
 					continue;
@@ -489,7 +492,7 @@ void MinimapCanvas::ScanSpecialChunk(Floor* floorData, int chunkX, int chunkY, i
 	}
 
 	for (const TileLocation& location : floorData->locs) {
-		const Tile* tile = location.get();
+		const Tile* tile = location.expandedTile();
 		if (!tile) {
 			continue;
 		}

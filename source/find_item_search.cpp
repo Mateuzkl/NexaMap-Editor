@@ -162,6 +162,8 @@ MapItemSearchSummary SearchItemsOnMap(
 	uint64_t doneTiles = 0;
 
 	MapIterator tileIter = map.begin();
+	TileReadView view;
+	std::queue<std::pair<const Container*, uint32_t>> containers;
 	const MapIterator tileEnd = map.end();
 	while (tileIter != tileEnd) {
 		++doneTiles;
@@ -174,7 +176,7 @@ MapItemSearchSummary SearchItemsOnMap(
 		if (!location) {
 			continue;
 		}
-		Tile* tile = location->get();
+		const Tile* tile = view.read(*location);
 		if (!tile) {
 			continue;
 		}
@@ -207,7 +209,6 @@ MapItemSearchSummary SearchItemsOnMap(
 			summary.matches.push_back(std::move(entry));
 		};
 
-		std::queue<std::pair<const Container*, uint32_t>> containers;
 		auto inspectContainerTree = [&](const Container* rootContainer) {
 			if (!rootContainer) {
 				return;

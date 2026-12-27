@@ -1492,8 +1492,9 @@ void MainMenuBar::OnSearchForCorpsesOnMap(wxCommandEvent& WXUNUSED(event)) {
 	g_gui.CreateLoadBar("Searching map for corpses...");
 
 	long long visited = 0;
+	TileReadView view;
 	for (MapIterator iterator = map.begin(); iterator != map.end(); ++iterator) {
-		Tile* tile = (*iterator)->get();
+		const Tile* tile = view.read(**iterator);
 		if (++visited % 0x8000 == 0) {
 			g_gui.SetLoadDone(static_cast<int32_t>(100 * visited / map.getTileCount()));
 		}
@@ -2076,12 +2077,15 @@ namespace ClearMapItemIds {
 
 		for (MapIterator iterator = map.begin(); iterator != map.end(); ++iterator) {
 			TileLocation* location = *iterator;
-			Tile* tile = location->get();
+			Tile* tile = location->expandedTile();
 			++visited;
 			if (visited % 0x8000 == 0 && tileCount > 0) {
 				g_gui.SetLoadDone(static_cast<int32_t>(100 * visited / tileCount));
 			}
 
+			if (!tile) {
+				continue;
+			}
 			bool hasIds = HasIds(tile->ground);
 			if (!hasIds) {
 				for (const Item* item : tile->items) {
@@ -2193,8 +2197,9 @@ void MainMenuBar::OnMapStatistics(wxCommandEvent& WXUNUSED(event)) {
 	double sqm_per_house = 0.0;
 	double sqm_per_town = 0.0;
 
+	TileReadView view;
 	for (MapIterator mit = map->begin(); mit != map->end(); ++mit) {
-		Tile* tile = (*mit)->get();
+		const Tile* tile = view.read(**mit);
 		if (load_counter % 8192 == 0) {
 			g_gui.SetLoadDone(static_cast<int32_t>((unsigned int)(int64_t(load_counter) * 95ll / int64_t(map->getTileCount()))));
 		}
@@ -2408,21 +2413,18 @@ namespace {
 	bool IsWaterRepairCandidate(const Tile& tile) {
 		if (tile.ground) {
 			const auto id = tile.ground->getID();
-			return (id == 4654 || id == 4655) &&
-				tile.ground->getActionID() == 0 && tile.ground->getUniqueID() == 0;
+			return (id == 4654 || id == 4655) && tile.ground->getActionID() == 0 && tile.ground->getUniqueID() == 0;
 		}
 		const auto reserved = std::find_if(tile.items.begin(), tile.items.end(), [](const Item* item) {
 			return item->getID() == reservedWaterSprite;
 		});
-		return reserved != tile.items.end() && (*reserved)->getAttributes().empty() &&
-			std::none_of(std::next(reserved), tile.items.end(), [](const Item* item) {
-				return item->getID() == reservedWaterSprite;
-			});
+		return reserved != tile.items.end() && (*reserved)->getAttributes().empty() && std::none_of(std::next(reserved), tile.items.end(), [](const Item* item) {
+				   return item->getID() == reservedWaterSprite;
+			   });
 	}
 
 	uint32_t WaterVariant(const Position& position) {
-		const auto hash = (static_cast<uint32_t>(position.x) * 73856093u) ^
-			(static_cast<uint32_t>(position.y) * 19349663u) ^ (static_cast<uint32_t>(position.z) * 83492791u);
+		const auto hash = (static_cast<uint32_t>(position.x) * 73856093u) ^ (static_cast<uint32_t>(position.y) * 19349663u) ^ (static_cast<uint32_t>(position.z) * 83492791u);
 		return firstSeaGround + hash % (lastSeaGround - firstSeaGround + 1);
 	}
 }
@@ -2461,15 +2463,18 @@ void MainMenuBar::OnMapRepair860Water(wxCommandEvent& WXUNUSED(event)) {
 	std::vector<Position> connected;
 	{
 		wxBusyCursor busy;
+		TileReadView view;
+		TileReadView neighborView;
 		for (auto it = map.begin(); it != map.end(); ++it) {
-			Tile* tile = (*it)->get();
+			const Tile* tile = view.read(**it);
 			if (!IsWaterRepairCandidate(*tile)) {
 				continue;
 			}
 			const auto position = tile->getPosition();
 			const bool touchesSea = std::any_of(waterNeighbors.begin(), waterNeighbors.end(), [&](const Position& offset) {
 				const auto neighbor = position + offset;
-				const Tile* adjacent = neighbor.isValid() ? map.getTile(neighbor) : nullptr;
+				const auto* location = neighbor.isValid() ? map.getTileL(neighbor) : nullptr;
+				const Tile* adjacent = location ? neighborView.read(*location) : nullptr;
 				return adjacent && IsRegularSea(adjacent->ground);
 			});
 			candidates.emplace(position, touchesSea);
@@ -2881,10 +2886,11 @@ void MainMenuBar::SearchDuplicatedItems(bool onSelection /* = false */) {
 	std::vector<DuplicateSearchResult> foundItems;
 	foundItems.reserve(128);
 
+	TileReadView view;
 	long long done = 0;
 	for (MapIterator it = map.begin(), end = map.end(); it != end; ++it) {
 		++done;
-		Tile* tile = (*it)->get();
+		const Tile* tile = view.read(**it);
 		if (onSelection && !tile->isSelected()) {
 			continue;
 		}
@@ -2996,13 +3002,14 @@ void MainMenuBar::SearchWallsUponWalls(bool onSelection /* = false */) {
 	const auto searchType = onSelection ? "selected area" : "map";
 	g_gui.CreateLoadBar(wxString::Format("Searching on %s...", searchType));
 
-	std::vector<const Tile*> foundTiles;
+	std::vector<Position> foundTiles;
 	foundTiles.reserve(128);
 
+	TileReadView view;
 	long long done = 0;
 	for (MapIterator it = map.begin(), end = map.end(); it != end; ++it) {
 		++done;
-		Tile* tile = (*it)->get();
+		const Tile* tile = view.read(**it);
 		if (onSelection && !tile->isSelected()) {
 			continue;
 		}
@@ -3011,7 +3018,7 @@ void MainMenuBar::SearchWallsUponWalls(bool onSelection /* = false */) {
 		}
 
 		if (SearchWallsUponWalls::hasWallsUponWalls(tile)) {
-			foundTiles.push_back(tile);
+			foundTiles.push_back(tile->getPosition());
 		}
 	}
 
@@ -3021,7 +3028,7 @@ void MainMenuBar::SearchWallsUponWalls(bool onSelection /* = false */) {
 
 	SearchResultWindow* result = g_gui.ShowSearchWindow();
 	result->Clear();
-	for (const Tile* tile : foundTiles) {
-		result->AddPosition("Walls upon walls", tile->getPosition());
+	for (const Position& position : foundTiles) {
+		result->AddPosition("Walls upon walls", position);
 	}
 }

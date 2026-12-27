@@ -24,6 +24,9 @@
 #include <zlib.h>
 
 #include <cstring>
+#include <atomic>
+#include <chrono>
+#include <future>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -135,7 +138,7 @@ namespace {
 		uint64_t count = 0;
 		std::vector<const Item*> pending;
 		for (MapIterator iterator = map.begin(); iterator != map.end(); ++iterator) {
-			const Tile* tile = (*iterator)->get();
+			const Tile* tile = (*iterator)->expandedTile();
 			if (!tile) {
 				continue;
 			}
@@ -1224,7 +1227,16 @@ bool IOMapOTBM::checkMemoryBudget(const char* phase, uint64_t pendingBytes) {
 	return false;
 }
 
-bool IOMapOTBM::reportLoadProgress() {
+struct IOMapOTBM::LoadContext {
+	// Never shared between files or resource sessions. A detached template
+	// amortizes the common ground-only record over millions of positions.
+	std::vector<std::unique_ptr<Tile>> groundTemplates;
+	std::atomic<int> progress { 0 };
+	std::atomic<bool> cancelled { false };
+	bool background = false;
+};
+
+bool IOMapOTBM::reportLoadProgress(LoadContext& context) {
 	if (!progressSource) {
 		return true;
 	}
@@ -1233,6 +1245,10 @@ bool IOMapOTBM::reportLoadProgress() {
 		return true;
 	}
 	const auto done = static_cast<int32_t>(100.0 * progressSource->tell() / total);
+	if (context.background) {
+		context.progress.store(std::min<int32_t>(99, done), std::memory_order_relaxed);
+		return !context.cancelled.load(std::memory_order_relaxed);
+	}
 	if (g_gui.SetLoadDone(std::min<int32_t>(99, done))) {
 		return true;
 	}
@@ -1259,10 +1275,18 @@ bool IOMapOTBM::loadMapData(Map& map, const FileName& filename) {
 			error("File magic number not recognized.");
 			return false;
 		}
+		// Validate the complete node stream concurrently with decoding. This
+		// uses an independent file cursor and a bounded 1 MiB buffer.
+		std::future<bool> validation;
+		if (f.size() >= 8 * 1024 * 1024 && !memoryBudgetCheck && !hasItemIdCodec()) {
+			validation = std::async(std::launch::async | std::launch::deferred, [filename] {
+				return otbmFileIsComplete(filename);
+			});
+		}
 		if (!loadMap(map, f)) {
 			return false;
 		}
-		if (!otbmFileIsComplete(filename)) {
+		if (!(validation.valid() ? validation.get() : otbmFileIsComplete(filename))) {
 			error("%s", TRUNCATED_OTBM_MESSAGE);
 			return false;
 		}
@@ -1545,7 +1569,7 @@ void IOMapOTBM::readWaypoints(BinaryNode* mapNode, Map& map) {
 	}
 }
 
-bool IOMapOTBM::readTileArea(BinaryNode* mapNode, Map& map) {
+bool IOMapOTBM::readTileArea(BinaryNode* mapNode, Map& map, LoadContext& context) {
 	RME_PROFILE_SCOPE("IOMapOTBM::readTileArea");
 	uint16_t base_x, base_y;
 	uint8_t base_z;
@@ -1574,7 +1598,7 @@ bool IOMapOTBM::readTileArea(BinaryNode* mapNode, Map& map) {
 			// A single tile area holds up to 65536 tiles, so reporting only once
 			// per batch of areas leaves the window unattended long enough for
 			// Windows to ghost it. SetLoadDone throttles itself.
-			if (!reportLoadProgress()) {
+			if (!reportLoadProgress(context)) {
 				return false;
 			}
 		}
@@ -1603,7 +1627,7 @@ bool IOMapOTBM::readTileArea(BinaryNode* mapNode, Map& map) {
 			}
 			TileLocation* tileLocation = &cachedFloor->locs[(pos.x & 3) * 4 + (pos.y & 3)];
 
-			if (tileLocation->get()) {
+			if (tileLocation->hasTile()) {
 				warning("Duplicate tile at %d:%d:%d, discarding duplicate", pos.x, pos.y, pos.z);
 				continue;
 			}
@@ -1617,7 +1641,29 @@ bool IOMapOTBM::readTileArea(BinaryNode* mapNode, Map& map) {
 				continue;
 			}
 
-			tile = map.allocator(tileLocation);
+			// A tile can have an inline ground AND child item nodes. Peek once
+			// and pass the first child on to the full decoder on a miss.
+			BinaryNode* firstChild = tileNode->getChild();
+			const auto& data = tileNode->getNodeData();
+			if (!firstChild && tile_type == OTBM_TILE && data.size() == 6 && data[3] == OTBM_ATTR_ITEM && !context.groundTemplates.empty()) {
+				uint16_t id;
+				std::memcpy(&id, data.data() + 4, sizeof(id));
+				const auto& type = g_items[id];
+				if (id && type.isGroundTile()) {
+					auto& prototype = context.groundTemplates[id];
+					if (!prototype) {
+						prototype = std::make_unique<Tile>(0, 0, 0);
+						prototype->addLoadedItem(Item::Create(id, 0), type);
+						prototype->finalizeLoadedState();
+					}
+					if (map.tryInstallPackedTile(*tileLocation, *prototype)) {
+						continue;
+					}
+				}
+			}
+
+			std::unique_ptr<Tile> decoded(map.allocator(tileLocation));
+			tile = decoded.get();
 			House* house = nullptr;
 			if (tile_type == OTBM_HOUSETILE) {
 				if (house_id) {
@@ -1688,7 +1734,7 @@ bool IOMapOTBM::readTileArea(BinaryNode* mapNode, Map& map) {
 
 			// printf("Didn't die in loop\n");
 
-			for (BinaryNode* itemNode = tileNode->getChild(); itemNode != nullptr; itemNode = itemNode->advance()) {
+			for (BinaryNode* itemNode = firstChild; itemNode != nullptr; itemNode = itemNode->advance()) {
 				Item* item = nullptr;
 				uint8_t node_type;
 				if (!itemNode->getByte(node_type)) {
@@ -1745,7 +1791,7 @@ bool IOMapOTBM::readTileArea(BinaryNode* mapNode, Map& map) {
 
 			// The coordinate overload would walk the quadtree down from the root
 			// and re-create the floor to reach the location resolved above.
-			map.setTile(tileLocation, tile);
+			map.installLoadedTile(std::move(decoded));
 		} else {
 			warning("Unknown type of tile node");
 		}
@@ -1834,6 +1880,42 @@ bool IOMapOTBM::loadMap(Map& map, NodeFileReadHandle& f) {
 
 	readMapHeaderAttributes(mapHeaderNode, map);
 
+	LoadContext context;
+	const bool large = f.size() >= 8 * 1024 * 1024 && !memoryBudgetCheck && !hasItemIdCodec();
+	if (large && version.otbm != MAP_OTBM_1) {
+		context.groundTemplates.resize(1u << 16);
+	}
+	if (!large || !wxIsMainThread()) {
+		return readMapNodes(mapHeaderNode, map, context);
+	}
+
+	// Headers and version prompts stay on the GUI thread. Only the decoder
+	// owns the unpublished map and the stream until the future is joined.
+	// Custom conversion callbacks retain their original calling thread.
+	context.background = true;
+	auto task = std::async(std::launch::async | std::launch::deferred, [&] {
+		return readMapNodes(mapHeaderNode, map, context);
+	});
+	for (;;) {
+		const auto status = task.wait_for(std::chrono::milliseconds(40));
+		if (status == std::future_status::deferred) {
+			context.background = false;
+		}
+		if (status != std::future_status::timeout) {
+			break;
+		}
+		if (!g_gui.SetLoadDone(context.progress.load(std::memory_order_relaxed))) {
+			context.cancelled.store(true, std::memory_order_relaxed);
+			task.wait();
+			error("Map loading was cancelled.");
+			return false;
+		}
+	}
+	return task.get();
+}
+
+bool IOMapOTBM::readMapNodes(BinaryNode* mapHeaderNode, Map& map, LoadContext& context) {
+	MapChunkRevisionTracker::Batch batch(map.getChunkRevisionTracker());
 	int nodes_loaded = 0;
 
 	for (BinaryNode* mapNode = mapHeaderNode->getChild(); mapNode != nullptr; mapNode = mapNode->advance()) {
@@ -1842,7 +1924,7 @@ bool IOMapOTBM::loadMap(Map& map, NodeFileReadHandle& f) {
 			if (!checkMemoryBudget("while parsing the OTBM map")) {
 				return false;
 			}
-			if (!reportLoadProgress()) {
+			if (!reportLoadProgress(context)) {
 				return false;
 			}
 		}
@@ -1853,7 +1935,7 @@ bool IOMapOTBM::loadMap(Map& map, NodeFileReadHandle& f) {
 			continue;
 		}
 		if (node_type == OTBM_TILE_AREA) {
-			if (!readTileArea(mapNode, map)) {
+			if (!readTileArea(mapNode, map, context)) {
 				return false;
 			}
 		} else if (node_type == OTBM_TOWNS) {
@@ -1863,8 +1945,8 @@ bool IOMapOTBM::loadMap(Map& map, NodeFileReadHandle& f) {
 		}
 	}
 
-	if (!f.isOk()) {
-		error("%s (%s)", TRUNCATED_OTBM_MESSAGE, wxstr(f.getErrorMessage()));
+	if (!progressSource->isOk()) {
+		error("%s (%s)", TRUNCATED_OTBM_MESSAGE, wxstr(progressSource->getErrorMessage()));
 		return false;
 	}
 	if (discardedItemChildren != 0) {
@@ -2356,6 +2438,7 @@ bool IOMapOTBM::writeTiles(Map& map, NodeFileWriteHandle& f) {
 	int local_x = -1, local_y = -1, local_z = -1;
 
 	MapIterator map_iterator = map.begin();
+	TileReadView view;
 	while (map_iterator != map.end()) {
 		// Update progressbar
 		++tiles_saved;
@@ -2370,7 +2453,7 @@ bool IOMapOTBM::writeTiles(Map& map, NodeFileWriteHandle& f) {
 		}
 
 		// Get tile
-		Tile* save_tile = (*map_iterator)->get();
+		const Tile* save_tile = view.read(**map_iterator);
 
 		// Is it an empty tile that we can skip? (Leftovers...)
 		if (!save_tile || (save_tile->size() == 0 && !save_tile->hasZone())) {
@@ -2934,7 +3017,7 @@ bool IOMapOTBM::stageZones(Map& map, const FileName& dir, FileSaveTransaction& t
 
 	bool hasZones = !map.zones.empty();
 	for (MapIterator miter = map.begin(); !hasZones && miter != map.end(); ++miter) {
-		Tile* tile = (*miter)->get();
+		Tile* tile = (*miter)->expandedTile();
 		hasZones = tile && tile->hasZone();
 	}
 
@@ -2973,7 +3056,7 @@ bool IOMapOTBM::saveZones(Map& map, pugi::xml_document& doc) {
 	// (Previously this re-scanned the whole map once per zone -> O(tiles * zones).)
 	std::map<unsigned int, std::vector<Position>> zonePositions;
 	for (MapIterator miter = map.begin(); miter != map.end(); ++miter) {
-		Tile* tile = (*miter)->get();
+		Tile* tile = (*miter)->expandedTile();
 		if (!tile) {
 			continue;
 		}

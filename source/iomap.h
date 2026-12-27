@@ -83,6 +83,9 @@ public:
 	void setItemIdCodec(const ItemIdCodec* codec) {
 		itemIdCodec = codec;
 	}
+	bool hasItemIdCodec() const {
+		return itemIdCodec != nullptr;
+	}
 	bool decodeStoredItemId(uint16_t storedId, uint16_t& serverId) const {
 		if (!itemIdCodec) {
 			serverId = storedId;

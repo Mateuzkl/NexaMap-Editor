@@ -118,9 +118,11 @@ namespace {
 				continue;
 			}
 			FileEntry entry;
-			const auto relUtf8 = std::filesystem::relative(filePath, root, ec).generic_u8string();
+			// The iterator already yields children of the canonical root.
+			// Avoid opening every parent directory again for every Lua file.
+			const auto relUtf8 = filePath.lexically_relative(root).generic_u8string();
 			entry.relativePath = std::string(relUtf8.begin(), relUtf8.end());
-			if (ec) {
+			if (entry.relativePath.empty()) {
 				continue;
 			}
 			entry.size = it->file_size(ec);

@@ -32,6 +32,7 @@
 #include "map_chunk_revision.h"
 #include "map_chunk_geometry_cache.h"
 #include "map_chunk_render_cache.h"
+#include "tile.h"
 
 class EditorResourceSession;
 
@@ -394,6 +395,7 @@ protected:
 	void DrawCreatureNames();
 	void BlitSquare(int sx, int sy, int red, int green, int blue, int alpha, int size = 0);
 	void DrawRawBrush(int screenx, int screeny, ItemType* itemType, uint8_t r, uint8_t g, uint8_t b, uint8_t alpha);
+	mutable TileReadView tileView;
 	void DrawTile(TileLocation* tile, const MapChunkGroundQuad* groundQuad = nullptr, const MapChunkRenderCache::Entry* gpuChunk = nullptr, size_t slot = 0);
 	MapChunkGeometry BuildChunkGeometry(const Floor& chunk) const;
 	bool BlitCachedGround(int& x, int& y, Item& ground, const MapChunkGroundQuad& quad, int red, int green, int blue, const MapChunkRenderCache::Entry* gpuChunk, size_t slot);

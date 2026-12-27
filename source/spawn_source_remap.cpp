@@ -20,7 +20,7 @@ SpawnDependencyMap CaptureSpawnDependencies(const BaseMap& buffer, const Map* so
 	for (MapIterator iterator = const_cast<BaseMap&>(buffer).begin();
 		 iterator != const_cast<BaseMap&>(buffer).end();
 		 ++iterator) {
-		Tile* tile = (*iterator)->get();
+		Tile* tile = (*iterator)->expandedTile();
 		if (!tile) {
 			continue;
 		}
@@ -79,7 +79,7 @@ void RemapCreatureSpawnSources(
 	const SpawnDependencyMap& dependencies
 ) {
 	for (MapIterator iterator = buffer.begin(); iterator != buffer.end(); ++iterator) {
-		Tile* tile = (*iterator)->get();
+		Tile* tile = (*iterator)->expandedTile();
 		if (!tile || !tile->creature) {
 			continue;
 		}

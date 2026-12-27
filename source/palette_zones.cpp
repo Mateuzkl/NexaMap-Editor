@@ -556,7 +556,7 @@ void ZonesPalettePanel::OnClickDeleteZone(wxCommandEvent&) {
 	uint64_t scanned = 0;
 	size_t changedTiles = 0;
 	for (MapIterator it = map->begin(); it != map->end(); ++it) {
-		Tile* tile = (*it)->get();
+		Tile* tile = (*it)->expandedTile();
 		if (tile && tile->hasZone(zoneId)) {
 			Tile* newTile = tile->deepCopy(*map);
 			newTile->removeZone(zoneId);
@@ -738,7 +738,7 @@ void ZonesPalettePanel::OnClickSelectZoneTiles(wxCommandEvent&) {
 	uint64_t scanned = 0;
 	size_t selectedTiles = 0;
 	for (MapIterator it = map->begin(); it != map->end(); ++it) {
-		Tile* tile = (*it)->get();
+		Tile* tile = (*it)->expandedTile();
 		if (tile && tile->getZ() == floor && tile->hasZone(zoneId)) {
 			editor->selection.add(tile);
 			++selectedTiles;

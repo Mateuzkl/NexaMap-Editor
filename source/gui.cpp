@@ -56,7 +56,6 @@
 #include "application.h"
 #include "theme.h"
 #include "welcome_dialog.h"
-#include "object_pool.h"
 #include "editor_resource_session.h"
 #include "new_map_tab_dialog.h"
 #include "cross_client_clipboard.h"
@@ -1431,8 +1430,6 @@ bool GUI::LoadValidatedConvertedMap(const FileName& fileName, const ItemIdCodec*
 }
 
 bool GUI::LoadMapInternal(const FileName& fileName, EditorClientVersionPolicy clientVersionPolicy, const ItemIdCodec* readCodec, bool detachedDecodedView, bool replaceEmptyEditor) {
-	rme::bindPooledObjectOwnerThread();
-
 	FinishWelcomeDialog();
 
 	const bool shouldReplaceEmptyEditor = replaceEmptyEditor && GetCurrentEditor() && !GetCurrentMap().hasChanged() && !GetCurrentMap().hasFile();

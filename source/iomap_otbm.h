@@ -186,7 +186,9 @@ protected:
 
 	virtual bool loadMap(Map& map, NodeFileReadHandle& handle);
 	void readMapHeaderAttributes(BinaryNode* mapHeaderNode, Map& map);
-	bool readTileArea(BinaryNode* mapNode, Map& map);
+	struct LoadContext;
+	bool readTileArea(BinaryNode* mapNode, Map& map, LoadContext& context);
+	bool readMapNodes(BinaryNode* header, Map& map, LoadContext& context);
 	void readTowns(BinaryNode* mapNode, Map& map);
 	void readWaypoints(BinaryNode* mapNode, Map& map);
 	bool writeTiles(Map& map, NodeFileWriteHandle& f);
@@ -217,7 +219,7 @@ private:
 	// cancelled. Also the only thing that pumps the message queue during a load,
 	// so it has to be reachable from the inner tile loop and not just once per
 	// batch of tile areas.
-	bool reportLoadProgress();
+	bool reportLoadProgress(LoadContext& context);
 	static bool prependXmlDeclaration(pugi::xml_document& doc);
 	uint32_t headerItemMajorVersion = 0;
 	uint32_t headerItemMinorVersion = 0;

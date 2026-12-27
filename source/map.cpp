@@ -281,10 +281,8 @@ void Map::cleanInvalidTiles(bool showdialog) {
 Position Map::getZonePosition(unsigned int zoneId) {
 	Position pos;
 	for (MapIterator miter = begin(); miter != end(); ++miter) {
-		Tile* tile = (*miter)->get();
-		ASSERT(tile);
-
-		if (tile->size() == 0) {
+		Tile* tile = (*miter)->expandedTile();
+		if (!tile || tile->size() == 0) {
 			continue;
 		}
 
@@ -302,9 +300,10 @@ void Map::convertHouseTiles(uint32_t fromId, uint32_t toId) {
 	uint64_t tiles_done = 0;
 
 	for (MapIterator miter = begin(); miter != end(); ++miter) {
-		Tile* tile = (*miter)->get();
-		ASSERT(tile);
-
+		Tile* tile = (*miter)->expandedTile();
+		if (!tile) {
+			continue;
+		}
 		uint32_t houseId = tile->getHouseID();
 		if (houseId == 0 || houseId != fromId) {
 			continue;
@@ -552,8 +551,8 @@ int64_t RemoveMonstersOnMap(Map& map, bool selectedOnly) {
 
 	while (it != end) {
 		++done;
-		Tile* tile = (*it)->get();
-		if (selectedOnly && !tile->isSelected()) {
+		Tile* tile = (*it)->expandedTile();
+		if (!tile || (selectedOnly && !tile->isSelected())) {
 			++it;
 			continue;
 		}
@@ -579,8 +578,8 @@ int64_t EditMonsterSpawnTime(Map& map, bool selectedOnly, int32_t spawnTime) {
 
 	while (it != end) {
 		++done;
-		Tile* tile = (*it)->get();
-		if (selectedOnly && !tile->isSelected()) {
+		Tile* tile = (*it)->expandedTile();
+		if (!tile || (selectedOnly && !tile->isSelected())) {
 			++it;
 			continue;
 		}
@@ -605,8 +604,8 @@ std::pair<int64_t, std::unordered_map<std::string, int64_t>> CountMonstersOnMap(
 
 	while (it != end) {
 		++done;
-		Tile* tile = (*it)->get();
-		if (selectedOnly && !tile->isSelected()) {
+		Tile* tile = (*it)->expandedTile();
+		if (!tile || (selectedOnly && !tile->isSelected())) {
 			++it;
 			continue;
 		}

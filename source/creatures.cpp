@@ -26,9 +26,12 @@
 
 #include <wx/dir.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <future>
 #include <iostream>
 #include <map>
+#include <thread>
 
 CreatureDatabase g_creatures;
 
@@ -54,31 +57,18 @@ namespace {
 		return name;
 	}
 
-	CreatureType* loadCreatureFromLua(const wxString& filePath, LuaCreatureKind kind, wxArrayString& warnings, bool warnInvalidFile) {
-		const std::string content = LuaParser::readFileContent(nstr(filePath));
-		if (content.empty()) {
-			warnings.push_back("Could not open: " + filePath);
-			return nullptr;
-		}
-
+	std::unique_ptr<CreatureType> parseLuaCreature(std::string_view content, LuaCreatureKind kind) {
 		const std::string name = parseLuaCreatureName(content, kind);
 		if (name.empty()) {
-			if (warnInvalidFile) {
-				warnings.push_back("No valid Lua creature declaration found in: " + filePath);
-			}
 			return nullptr;
 		}
 
-		auto* creatureType = newd CreatureType();
+		auto creatureType = std::make_unique<CreatureType>();
 		creatureType->name = name;
 		creatureType->isNpc = kind == LuaCreatureKind::Npc;
 		creatureType->standard = false;
 
 		if (!LuaParser::parseOutfit(content, creatureType->outfit)) {
-			if (warnInvalidFile) {
-				warnings.push_back("No valid outfit declaration found in: " + filePath);
-			}
-			delete creatureType;
 			return nullptr;
 		}
 		return creatureType;
@@ -560,16 +550,20 @@ bool CreatureDatabase::importXMLFromOT(const FileName& filename, wxString& error
 }
 
 bool CreatureDatabase::importLuaFromOT(const FileName& filename, wxString& error, wxArrayString& warnings) {
-	CreatureType* creatureType = loadCreatureFromLua(filename.GetFullPath(), LuaCreatureKind::Monster, warnings, false);
+	const auto content = LuaParser::readFileContent(nstr(filename.GetFullPath()));
+	if (content.empty()) {
+		warnings.push_back("Could not open: " + filename.GetFullPath());
+	}
+	auto creatureType = parseLuaCreature(content, LuaCreatureKind::Monster);
 	if (!creatureType) {
-		creatureType = loadCreatureFromLua(filename.GetFullPath(), LuaCreatureKind::Npc, warnings, false);
+		creatureType = parseLuaCreature(content, LuaCreatureKind::Npc);
 	}
 	if (!creatureType) {
 		error = "This is not valid Lua monster/npc data file.";
 		return false;
 	}
 
-	addOrUpdateLuaCreature(creature_map, creatureType, false);
+	addOrUpdateLuaCreature(creature_map, creatureType.release(), false);
 	++revision;
 	g_materials.createOtherTileset();
 	return true;
@@ -635,22 +629,65 @@ static bool importLuaDirectory(
 	Traverser traverser(luaFiles, [&] { report(scanning + wxString::Format(" (%zu found)", luaFiles.size())); });
 	wxDir dir(directory);
 	dir.Traverse(traverser, "*.lua", wxDIR_FILES | wxDIR_DIRS | wxDIR_HIDDEN | wxDIR_NO_FOLLOW);
-	std::sort(luaFiles.begin(), luaFiles.end(), [](const wxString& left, const wxString& right) {
-		wxString normalizedLeft = wxFileName(left).GetFullPath(wxPATH_UNIX).Lower();
-		wxString normalizedRight = wxFileName(right).GetFullPath(wxPATH_UNIX).Lower();
-		if (normalizedLeft == normalizedRight) {
-			return left < right;
-		}
-		return normalizedLeft < normalizedRight;
+	// Convert and sort paths once on the UI thread. Workers read plain strings
+	// and parse private records. Publish in source order so duplicate names
+	// have exactly the same winner and warnings regardless of disk latency.
+	struct LuaSource {
+		wxString key;
+		wxString path;
+		std::string filename;
+		std::unique_ptr<CreatureType> creature;
+		bool unreadable = false;
+	};
+	std::vector<LuaSource> sources;
+	sources.reserve(luaFiles.size());
+	for (const auto& path : luaFiles) {
+		sources.push_back({ wxFileName(path).GetFullPath(wxPATH_UNIX).Lower(), path, nstr(path), nullptr });
+	}
+	std::sort(sources.begin(), sources.end(), [](const LuaSource& a, const LuaSource& b) {
+		return a.key == b.key ? a.path < b.path : a.key < b.key;
 	});
 
-	size_t fileCount = 0;
+	std::atomic_size_t next { 0 };
+	std::atomic_size_t completed { 0 };
+	const auto readSources = [&] {
+		for (;;) {
+			const size_t index = next.fetch_add(1, std::memory_order_relaxed);
+			if (index >= sources.size()) {
+				return;
+			}
+			auto& source = sources[index];
+			const auto content = LuaParser::readFileContent(source.filename);
+			source.unreadable = content.empty();
+			source.creature = parseLuaCreature(content, kind);
+			completed.fetch_add(1, std::memory_order_relaxed);
+		}
+	};
+	auto importStatus = [&] { return wxString::Format("Importing server %s: %zu / %zu Lua files", label, completed.load(), sources.size()); };
+	report(importStatus(), true);
+	if (sources.size() < 32) {
+		readSources();
+	} else {
+		const unsigned workerCount = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+		std::vector<std::future<void>> workers;
+		for (unsigned i = 0; i < workerCount; ++i) {
+			workers.emplace_back(std::async(std::launch::async | std::launch::deferred, readSources));
+		}
+		for (auto& worker : workers) {
+			while (worker.wait_for(std::chrono::milliseconds(75)) == std::future_status::timeout) {
+				report(importStatus());
+			}
+			worker.get();
+		}
+	}
 	std::map<std::string, wxString> importedSources;
 	std::map<std::string, size_t> importedRecordIndexes;
-	auto importStatus = [&] { return wxString::Format("Importing server %s: %zu / %zu Lua files", label, fileCount, luaFiles.size()); };
-	report(importStatus(), true);
-	for (const auto& filePath : luaFiles) {
-		CreatureType* creatureType = loadCreatureFromLua(filePath, kind, warnings, false);
+	for (auto& source : sources) {
+		const auto& filePath = source.path;
+		if (source.unreadable) {
+			warnings.push_back("Could not open: " + filePath);
+		}
+		CreatureType* creatureType = source.creature.get();
 		// Creatures discovered automatically from the active server workspace
 		// belong to that workspace. Do not persist them into the shared user
 		// creature overlay, where they would be reloaded as stale duplicates
@@ -679,13 +716,11 @@ static bool importLuaDirectory(
 					(*importedList)[recordIt->second] = std::move(record);
 				}
 			}
-			addOrUpdateLuaCreature(creatureMap, creatureType, true);
+			addOrUpdateLuaCreature(creatureMap, source.creature.release(), true);
 		}
-		++fileCount;
-		report(importStatus());
 	}
 	report(importStatus(), true);
-	std::clog << "[loading] " << label.ToStdString() << ": " << fileCount << " Lua files enumerated/imported in "
+	std::clog << "[loading] " << label.ToStdString() << ": " << sources.size() << " Lua files enumerated/imported in "
 			  << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count() << " ms\n";
 	// Resource loading builds palettes once, after materials and both imports.
 	if (updatePalettes) {

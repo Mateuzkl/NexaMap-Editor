@@ -20,106 +20,110 @@
 
 #include "position.h"
 #include "map_chunk_revision.h"
+#include <memory>
 
 class Tile;
 class Floor;
 class BaseMap;
 
+// A packed location owns up to three plain item IDs directly, in ground /
+// bottom-to-top order. Any object with identity or attributes stays expanded.
+struct PackedTileItems {
+	static constexpr size_t Capacity = 3;
+	uint16_t ids[Capacity];
+	uint16_t mapFlags;
+};
+
 class TileLocation {
-	TileLocation();
+	TileLocation() = default;
+
+	// The location is embedded in its floor. Derive coordinates from the slot
+	// rather than storing another Position in each of the 16 cells.
+	Floor* owningFloor = nullptr;
+	union {
+		Tile* tile = nullptr;
+		PackedTileItems packed;
+	};
+	uint32_t spawnCount = 0;
+	uint8_t slot = 0;
+	uint8_t packedCount = 0;
+	uint8_t packedState = 0;
+	uint8_t packedColor = 0;
+	static constexpr uint8_t HasGround = 0x80;
+
+	struct Extras {
+		size_t waypoints = 0;
+		size_t towns = 0;
+		std::unique_ptr<HouseExitList> houseExits;
+	};
+	Extras& ensureExtras();
+	const Extras* extras() const;
+
+	Tile* expand();
+	bool packLoaded(const Tile& source);
 
 public:
 	~TileLocation();
-
 	TileLocation(const TileLocation&) = delete;
 	TileLocation& operator=(const TileLocation&) = delete;
 
-protected:
-	Tile* tile;
-	Position position;
-	size_t spawn_count;
-	size_t waypoint_count;
-	size_t town_count;
-	HouseExitList* house_exits; // Any house exits pointing here
-	Floor* owningFloor = nullptr; // Non-owning: this location is embedded in Floor.
-
-public:
 	void markRenderChunkChanged(MapChunkChange change = MapChunkChange::Content);
 	void markTileReplacement(const Tile* oldTile, const Tile* newTile, MapChunkChange change = MapChunkChange::Content);
 	void markInstalledTileChanged(const Tile* candidate, MapChunkChange change);
 
-	// Access tile
-	// Can't set directly since that does not update tile count
+	bool isPacked() const {
+		return packedCount != 0;
+	}
+	bool hasTile() const {
+		return isPacked() || tile != nullptr;
+	}
+	// Use for metadata that never occurs on a packed tile (e.g. creatures).
+	Tile* expandedTile() {
+		return isPacked() ? nullptr : tile;
+	}
+	const Tile* expandedTile() const {
+		return isPacked() ? nullptr : tile;
+	}
+
+	// Existing callers may retain a Tile* or Item* across edits. Once exposed
+	// through get(), the tile stays expanded until replaced or destroyed.
 	Tile* get() {
-		return tile;
+		return isPacked() ? expand() : tile;
 	}
 	const Tile* get() const {
-		return tile;
+		return const_cast<TileLocation*>(this)->get();
 	}
 
 	int size() const;
 	bool empty() const;
-
-	Position getPosition() const {
-		return position;
-	}
-
-	int getX() const {
-		return position.x;
-	}
-	int getY() const {
-		return position.y;
-	}
-	int getZ() const {
-		return position.z;
-	}
+	Position getPosition() const;
+	int getX() const;
+	int getY() const;
+	int getZ() const;
 
 	size_t getSpawnCount() const {
-		return spawn_count;
+		return spawnCount;
 	}
 	void increaseSpawnCount() {
-		spawn_count++;
+		++spawnCount;
 		markRenderChunkChanged(MapChunkChange::Presentation);
 	}
 	void decreaseSpawnCount() {
-		spawn_count--;
+		--spawnCount;
 		markRenderChunkChanged(MapChunkChange::Presentation);
 	}
-	size_t getWaypointCount() const {
-		return waypoint_count;
-	}
-	void increaseWaypointCount() {
-		waypoint_count++;
-		markRenderChunkChanged(MapChunkChange::Presentation);
-	}
-	void decreaseWaypointCount() {
-		waypoint_count--;
-		markRenderChunkChanged(MapChunkChange::Presentation);
-	}
-	size_t getTownCount() const {
-		return town_count;
-	}
-	void increaseTownCount() {
-		town_count++;
-		markRenderChunkChanged(MapChunkChange::Presentation);
-	}
-	void decreaseTownCount() {
-		town_count--;
-		markRenderChunkChanged(MapChunkChange::Presentation);
-	}
-	HouseExitList* createHouseExits() {
-		if (house_exits) {
-			return house_exits;
-		}
-		return house_exits = newd HouseExitList;
-	}
-	HouseExitList* getHouseExits() {
-		return house_exits;
-	}
+	size_t getWaypointCount() const;
+	void increaseWaypointCount();
+	void decreaseWaypointCount();
+	size_t getTownCount() const;
+	void increaseTownCount();
+	void decreaseTownCount();
+	HouseExitList* createHouseExits();
+	HouseExitList* getHouseExits() const;
 
 	friend class Floor;
+	friend class TileReadView;
 	friend class QTreeNode;
-	friend class Waypoints;
 	friend class BaseMap;
 };
 
@@ -138,11 +142,26 @@ public:
 private:
 	MapChunkRevisionTracker& tracker;
 	MapChunkRevision renderRevision;
+	Position origin;
+	std::unique_ptr<TileLocation::Extras[]> extras;
 	friend class TileLocation;
 
 public:
 	TileLocation locs[MAP_LAYERS];
 };
+
+inline int TileLocation::getX() const {
+	return owningFloor->origin.x + (slot >> 2);
+}
+inline int TileLocation::getY() const {
+	return owningFloor->origin.y + (slot & 3);
+}
+inline int TileLocation::getZ() const {
+	return owningFloor->origin.z;
+}
+inline Position TileLocation::getPosition() const {
+	return { getX(), getY(), getZ() };
+}
 
 // This is not a QuadTree, but a HexTree (16 child nodes to every node), so the name is abit misleading
 class QTreeNode {

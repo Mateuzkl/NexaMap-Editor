@@ -6,6 +6,7 @@
 #include "application.h"
 #include "artprovider.h"
 #include "copybuffer.h"
+#include "creatures.h"
 #include "editor.h"
 #include "gui.h"
 #include "iomap_otbm.h"
@@ -24,6 +25,7 @@
 #include <regex>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <wx/evtloop.h>
 
 namespace fs = std::filesystem;
@@ -920,6 +922,156 @@ namespace {
 		editor.addAction(action);
 	}
 
+	void testPackedTileLifecycle(const fs::path& root) {
+		const auto directory = root / "packed";
+		fs::create_directories(directory);
+		const auto file = mapName(directory / "tiles.otbm");
+		const Position simple(102, 101, 7);
+		const Position stack(103, 102, 7);
+		const Position special(104, 103, 7);
+		const Position counted(105, 104, 7);
+		const Position zoned(106, 105, 7);
+		const Position dense(107, 106, 7);
+		{
+			Fixture source;
+			Map& map = source.editor.map;
+			map.setHouseFilename("tiles-house.xml");
+			map.setSpawnFilename("tiles-spawn.xml");
+			map.zones.addZone("Arena", 77);
+			addTile(map, simple);
+			Tile* multi = addTile(map, stack);
+			multi->setMapFlags(TILESTATE_PROTECTIONZONE | TILESTATE_NOLOGOUT);
+			multi->addItem(Item::Create(PLAIN_ID));
+			multi->addItem(Item::Create(PLAIN_ID));
+			addTile(map, special)->ground->setUniqueID(2234);
+			addTile(map, counted)->addItem(Item::Create(STACK_ID, 42));
+			addTile(map, zoned)->addZone(77);
+			Tile* full = addTile(map, dense);
+			for (int n = 0; n < 3; ++n) {
+				full->addItem(Item::Create(PLAIN_ID));
+			}
+			auto writer = writerFor(map);
+			if (!writer.saveMap(map, file)) {
+				check(false, "save packed fixture: " + writer.getError().ToStdString());
+				return;
+			}
+		}
+		// Pad with an ignored map-data child to exercise background decoding,
+		// inline grounds with and without children, and full stream validation.
+		auto large = readFile(directory / "tiles.otbm");
+		large.insert(large.size() - 2, std::string("\xfe\x42", 2) + std::string(8 * 1024 * 1024, 'p') + '\xff');
+		const auto largePath = directory / "large.otbm";
+		writeFile(largePath, large);
+		{
+			Map loaded;
+			IOMapOTBM reader(MapVersion { MAP_OTBM_4, CLIENT_VERSION_860 });
+			check(reader.loadMapData(loaded, mapName(largePath)), "load large fixture");
+			auto* location = loaded.getTileL(simple);
+			check(location && location->isPacked() && location->get()->ground->getID() == GROUND_ID, "decode inline ground");
+			const auto* tile = loaded.getTile(counted);
+			check(tile && tile->ground && tile->items.size() == 1 && tile->items.front()->getSubtype() == 42, "inline ground must retain its first child");
+		}
+		large.pop_back();
+		writeFile(largePath, large);
+		{
+			Map loaded;
+			IOMapOTBM reader(MapVersion { MAP_OTBM_4, CLIENT_VERSION_860 });
+			check(!reader.loadMapData(loaded, mapName(largePath)), "reject a truncated large map");
+		}
+		CopyBuffer clipboard;
+		Editor editor(clipboard, nullptr);
+		Map& map = editor.map;
+		IOMapOTBM reader(map.getVersion());
+		check(reader.loadMap(map, file), "load packed fixture");
+		const auto count = map.getTileCount();
+		TileLocation* bare = map.getTileL(simple);
+		TileLocation* pile = map.getTileL(stack);
+		check(bare && bare->isPacked() && pile && pile->isPacked(), "plain ground and three-item stack should be inline");
+		if (!bare || !pile) {
+			return;
+		}
+		for (auto position : { special, counted, zoned, dense, Position(100, 100, 7) }) {
+			auto* location = map.getTileL(position);
+			check(location && location->expandedTile(), "special and long stacks retain their full objects");
+		}
+		check(map.hasUniqueId(2234), "index unique IDs on the expanded path");
+		check(map.getTile(counted)->items.front()->getSubtype() == 42, "keep stack count");
+		check(map.getTile(zoned)->hasZone(77), "keep zones");
+		TileReadView view;
+		const Tile* before = view.read(*pile);
+		check(before->getPosition() == stack && before->ground->getID() == GROUND_ID && before->items.size() == 2 && before->items.front()->getID() == PLAIN_ID && before->getMapFlags() == (TILESTATE_PROTECTIONZONE | TILESTATE_NOLOGOUT), "read packed ground, items, position and flags");
+		check(view.read(*bare)->items.empty() && !view.read(*bare)->getMapFlags(), "view reuse must reset state");
+		check(view.forDrawing(*bare, true)->ground->getID() == GROUND_ID && bare->isPacked(), "static drawing must not expand a tile");
+		const auto copy = mapName(directory / "copy.otbm");
+		check(writerFor(map).saveMap(map, copy), "save mixed representation");
+		check(bare->isPacked() && pile->isPacked(), "saving must not expand a map");
+		Map reopened;
+		check(reader.loadMap(reopened, copy) && reopened.getTileCount() == count, "reopen mixed representation");
+		check(reopened.getTile(stack)->items.size() == 2 && reopened.getTile(stack)->isPZ(), "stack survives second load");
+		check(reopened.getTile(special)->ground->getUniqueID() == 2234, "keep attributed ground");
+
+		Floor* floor = map.getLeaf(simple.x, simple.y)->getFloor(simple.z);
+		const auto revision = floor->getRenderRevision();
+		Tile* original = bare->get();
+		check(original && original == map.getTile(simple) && floor->getRenderRevision() == revision, "stable expansion without revision change");
+		Tile* changed = original->deepCopy(map);
+		changed->addItem(Item::Create(PLAIN_ID));
+		commitTile(editor, changed);
+		check(map.getTile(simple)->items.size() == 1 && editor.actionQueue->undo() && map.getTile(simple)->items.empty(), "undo edit after expansion");
+		check(editor.actionQueue->redo() && map.getTile(simple)->items.size() == 1, "redo edit after expansion");
+		check(pile->isPacked() && map.getTileCount() == count, "neighbor stays compact");
+		std::unique_ptr<Tile> removed(map.swapTile(stack, nullptr));
+		check(removed && removed->items.size() == 2 && map.getTileCount() + 1 == count, "swap returns owned expanded tile");
+		map.setTile(stack, removed.release());
+		check(map.getTileCount() == count && map.getTile(stack)->isPZ(), "restore swapped tile");
+	}
+
+	void testLuaImportOrder(const fs::path& root) {
+		const auto directory = root / "lua-import";
+		fs::create_directories(directory);
+		for (int n = 40; n >= 10; --n) {
+			writeFile(directory / (std::to_string(n) + ".lua"), "local m = Game.createMonsterType(\"Orc\")\nm.outfit = { lookType = " + std::to_string(n) + " }");
+		}
+		writeFile(directory / "41.lua", "");
+		CreatureDatabase database;
+		CreatureDatabase::ImportedCreatureList records;
+		wxArrayString warnings;
+		wxString error;
+		check(database.importMonstersFromLuaDir(wxString::FromUTF8(directory.string()), error, warnings, {}, false, &records), "import Lua directory");
+		check(records.size() == 1 && records.front().outfit.lookType == 40, "last sorted source wins across workers");
+		check(warnings.size() == 31 && warnings.front().Contains("10.lua") && warnings.front().Contains("11.lua") && warnings.back().Contains("41.lua"), "retain Lua warning order");
+	}
+
+	void testPackedFallbackAndDisposal() {
+		auto map = std::make_unique<Map>();
+		const Position position(65535, 65535, 15);
+		auto* location = map->createTileL(position);
+		auto tile = std::make_unique<Tile>(*location);
+		tile->addItem(Item::Create(70000));
+		map->installLoadedTile(std::move(tile));
+		check(!location->isPacked() && location->get()->items.front()->getID() == 70000, "never narrow 32-bit IDs");
+		check(location->getPosition() == position, "preserve maximum coordinates");
+		for (int i = 0; i < 25000; ++i) {
+			auto* slot = map->createTileL(i, 0, 7);
+			auto plain = std::make_unique<Tile>(*slot);
+			plain->addItem(Item::Create(GROUND_ID));
+			map->installLoadedTile(std::move(plain));
+			if (i % 2) {
+				slot->get();
+			}
+		}
+		map->setTile(0, 0, 7, nullptr, true);
+		check(map->getTileCount() == 25000, "drop packed record without exposing an object");
+		auto retained = std::make_unique<Map>();
+		addTile(*retained, Position(1, 2, 3));
+		std::thread dispose([loaded = std::move(map)]() mutable { loaded.reset(); });
+		for (int i = 0; i < 4096; ++i) {
+			addTile(*retained, Position(i, 9, 7));
+		}
+		dispose.join();
+		check(retained->getTile(1, 2, 3)->ground->getID() == GROUND_ID, "closing another map must not free live slabs");
+	}
+
 	void testUndoKeepsHouseMembership() {
 		Fixture fixture;
 		Editor& editor = fixture.editor;
@@ -1140,6 +1292,9 @@ int RunMultiplayerSessionTests(int argc, char** argv) {
 		testMalformedClientFiles(root);
 		testWriterMatchesRaisedHeader(root);
 		testCaptureTakesStaleCreatures();
+		testPackedTileLifecycle(root);
+		testPackedFallbackAndDisposal();
+		testLuaImportOrder(root);
 		testUndoKeepsHouseMembership();
 		testCutSurvivesItsMap();
 		testMergeKeepsZonesAndFlags();

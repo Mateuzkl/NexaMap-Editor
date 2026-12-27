@@ -2174,7 +2174,7 @@ void MapDrawer::WriteTooltip(Waypoint* waypoint, std::ostringstream& stream) {
 MapChunkGeometry MapDrawer::BuildChunkGeometry(const Floor& chunk) const {
 	MapChunkGeometry geometry;
 	for (size_t index = 0; index < geometry.grounds.size(); ++index) {
-		const Tile* tile = chunk.locs[index].get();
+		const Tile* tile = tileView.read(chunk.locs[index]);
 		if (!tile || !tile->ground) {
 			continue;
 		}
@@ -2234,7 +2234,8 @@ void MapDrawer::DrawTile(TileLocation* location, const MapChunkGroundQuad* groun
 	if (!location) {
 		return;
 	}
-	Tile* tile = location->get();
+	const bool animate = options.show_preview && zoom <= 3.0 && !options.isOnlyColors();
+	Tile* tile = tileView.forDrawing(*location, animate);
 
 	if (!tile) {
 		return;
@@ -2350,7 +2351,7 @@ void MapDrawer::DrawTile(TileLocation* location, const MapChunkGroundQuad* groun
 		}
 	} else {
 		if (tile->ground) {
-			if (options.show_preview && zoom <= 3.0) {
+			if (animate) {
 				tile->ground->animate();
 			}
 
@@ -2385,7 +2386,7 @@ void MapDrawer::DrawTile(TileLocation* location, const MapChunkGroundQuad* groun
 				}
 
 				// item animation
-				if (options.show_preview && zoom <= 3.0) {
+				if (animate) {
 					(*it)->animate();
 				}
 
@@ -2836,7 +2837,7 @@ void MapDrawer::AddLight(TileLocation* location) {
 		return;
 	}
 
-	auto tile = location->get();
+	const auto* tile = tileView.read(*location);
 	if (!tile) {
 		return;
 	}

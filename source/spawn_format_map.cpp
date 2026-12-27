@@ -182,7 +182,8 @@ SpawnDocument SpawnMapAdapter::Capture(Map& map) {
 
 		for (int y = -area.radius; y <= area.radius; ++y) {
 			for (int x = -area.radius; x <= area.radius; ++x) {
-				Tile* tile = map.getTile(center + Position(x, y, 0));
+				auto* location = map.getTileL(center + Position(x, y, 0));
+				Tile* tile = location ? location->expandedTile() : nullptr;
 				if (!tile || !tile->creature || captured.contains(tile->creature)) {
 					continue;
 				}
@@ -270,7 +271,7 @@ SpawnDocument SpawnMapAdapter::Capture(Map& map) {
 
 	size_t uncaptured = 0;
 	for (MapIterator it = map.begin(); it != map.end(); ++it) {
-		const Tile* tile = (*it)->get();
+		const Tile* tile = (*it)->expandedTile();
 		if (tile && tile->creature && !captured.contains(tile->creature)) {
 			++uncaptured;
 		}
@@ -296,7 +297,7 @@ SpawnValidationResult SpawnMapAdapter::Validate(Map& map) {
 	}
 
 	for (MapIterator it = map.begin(); it != map.end(); ++it) {
-		Tile* tile = (*it)->get();
+		Tile* tile = (*it)->expandedTile();
 		if (!tile) {
 			continue;
 		}

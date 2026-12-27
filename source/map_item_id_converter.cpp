@@ -880,7 +880,7 @@ namespace {
 
 		const uint64_t budgetedBatch = std::max<uint64_t>(1024, memoryLimitBytes / 128);
 		const size_t batchCapacity = static_cast<size_t>(std::min<uint64_t>(65536, budgetedBatch));
-		std::vector<Tile*> tiles;
+		std::vector<const TileLocation*> tiles;
 		std::vector<TileAnalysis> tileResults;
 		tiles.reserve(batchCapacity);
 		tileResults.reserve(batchCapacity);
@@ -911,6 +911,7 @@ namespace {
 			};
 			auto runWorker = [&](uint32_t workerIndex) {
 				try {
+					TileReadView view;
 					while (!stopWorkers.load(std::memory_order_acquire)) {
 						const size_t index = nextTile.fetch_add(1, std::memory_order_relaxed);
 						if (index >= tiles.size()) {
@@ -922,7 +923,7 @@ namespace {
 								throw std::runtime_error(memoryError);
 							}
 						}
-						tileResults[index] = AnalyzeTile(*tiles[index], encodeServerToClient, *workers[workerIndex]);
+						tileResults[index] = AnalyzeTile(*view.read(*tiles[index]), encodeServerToClient, *workers[workerIndex]);
 					}
 				} catch (...) {
 					recordFailure(std::current_exception());
@@ -976,11 +977,12 @@ namespace {
 		};
 
 		for (MapIterator iterator = map.begin(); iterator != map.end(); ++iterator) {
-			Tile* tile = (*iterator)->get();
-			if (!tile || (tile->size() == 0 && !tile->hasZone())) {
+			const TileLocation* location = *iterator;
+			const Tile* tile = location->expandedTile();
+			if (!location->isPacked() && (!tile || (tile->size() == 0 && !tile->hasZone()))) {
 				continue;
 			}
-			tiles.push_back(tile);
+			tiles.push_back(location);
 			if (tiles.size() == batchCapacity && !processBatch()) {
 				return false;
 			}

@@ -21,6 +21,7 @@
 #include "basemap.h"
 #include "position.h"
 #include "tile.h"
+#include "graphics.h"
 #include "object_pool.h"
 
 #include <stdexcept>
@@ -28,26 +29,162 @@
 
 //**************** Tile Location **********************
 
-TileLocation::TileLocation() :
-	tile(nullptr),
-	position(0, 0, 0),
-	spawn_count(0),
-	waypoint_count(0),
-	town_count(0),
-	house_exits(nullptr) {
-	////
+TileLocation::~TileLocation() {
+	delete expandedTile();
 }
 
-TileLocation::~TileLocation() {
-	delete tile;
-	delete house_exits;
+TileLocation::Extras& TileLocation::ensureExtras() {
+	if (!owningFloor->extras) {
+		owningFloor->extras = std::make_unique<Extras[]>(MAP_LAYERS);
+	}
+	return owningFloor->extras[slot];
+}
+
+const TileLocation::Extras* TileLocation::extras() const {
+	return owningFloor->extras ? &owningFloor->extras[slot] : nullptr;
+}
+
+size_t TileLocation::getWaypointCount() const {
+	const auto* data = extras();
+	return data ? data->waypoints : 0;
+}
+
+void TileLocation::increaseWaypointCount() {
+	++ensureExtras().waypoints;
+	markRenderChunkChanged(MapChunkChange::Presentation);
+}
+
+void TileLocation::decreaseWaypointCount() {
+	--ensureExtras().waypoints;
+	markRenderChunkChanged(MapChunkChange::Presentation);
+}
+
+size_t TileLocation::getTownCount() const {
+	const auto* data = extras();
+	return data ? data->towns : 0;
+}
+
+void TileLocation::increaseTownCount() {
+	++ensureExtras().towns;
+	markRenderChunkChanged(MapChunkChange::Presentation);
+}
+
+void TileLocation::decreaseTownCount() {
+	--ensureExtras().towns;
+	markRenderChunkChanged(MapChunkChange::Presentation);
+}
+
+HouseExitList* TileLocation::createHouseExits() {
+	auto& exits = ensureExtras().houseExits;
+	if (!exits) {
+		exits = std::make_unique<HouseExitList>();
+	}
+	return exits.get();
+}
+
+HouseExitList* TileLocation::getHouseExits() const {
+	const auto* data = extras();
+	return data ? data->houseExits.get() : nullptr;
+}
+
+bool TileLocation::packLoaded(const Tile& source) {
+	const size_t count = source.items.size() + (source.ground ? 1u : 0u);
+	if (hasTile() || !count || count > PackedTileItems::Capacity || source.house_id || source.creature || source.spawn || source.hasZone() || source.statflags >= HasGround || source.isModified() || source.isSelected()) {
+		return false;
+	}
+	PackedTileItems record {};
+	record.mapFlags = source.mapflags;
+	for (size_t i = 0; i < count; ++i) {
+		const Item* item = source.ground ? (i ? source.items[i - 1] : source.ground) : source.items[i];
+		if (!item || typeid(*item) != typeid(Item) || item->id == 0 || item->id > UINT16_MAX || item->attributes || item->subtypeKinds || item->subtypeAttributes || item->subtype != 1 || item->selected) {
+			return false;
+		}
+		record.ids[i] = static_cast<uint16_t>(item->id);
+	}
+	packed = record;
+	packedCount = static_cast<uint8_t>(count);
+	packedState = static_cast<uint8_t>(source.statflags | (source.ground ? HasGround : 0));
+	packedColor = source.minimapColor;
+	markRenderChunkChanged();
+	return true;
+}
+
+Tile* TileLocation::expand() {
+	// Publish only after all allocations succeed. Expansion changes neither
+	// content nor revision, and packed tiles cannot carry a unique ID.
+	auto result = std::make_unique<Tile>(*this);
+	const bool hasGround = (packedState & HasGround) != 0;
+	result->items.reserve(packedCount - static_cast<size_t>(hasGround));
+	for (size_t i = 0; i < packedCount; ++i) {
+		auto* item = newd Item();
+		item->id = packed.ids[i];
+		if (i == 0 && hasGround) {
+			result->ground = item;
+		} else {
+			result->items.push_back(item);
+		}
+	}
+	result->statflags = packedState & ~HasGround;
+	result->mapflags = packed.mapFlags;
+	result->minimapColor = packedColor;
+	tile = result.release();
+	packedCount = 0;
+	return tile;
+}
+
+TileReadView::TileReadView() :
+	scratch(0, 0, 0) {
+	scratch.items.reserve(PackedTileItems::Capacity);
+}
+
+TileReadView::~TileReadView() {
+	// The pointers in the temporary tile refer to this view's inline items.
+	scratch.ground = nullptr;
+	scratch.items.clear();
+}
+
+const Tile* TileReadView::read(const TileLocation& location) {
+	if (!location.isPacked()) {
+		return location.tile;
+	}
+	scratch.location = const_cast<TileLocation*>(&location);
+	scratch.mapflags = location.packed.mapFlags;
+	scratch.statflags = location.packedState & ~TileLocation::HasGround;
+	scratch.minimapColor = location.packedColor;
+	scratch.ground = nullptr;
+	scratch.items.clear();
+	for (size_t i = 0; i < location.packedCount; ++i) {
+		items[i].id = location.packed.ids[i];
+		items[i].last_ready_frame = -1;
+		items[i].frame = 0;
+		if (i == 0 && (location.packedState & TileLocation::HasGround)) {
+			scratch.ground = &items[i];
+		} else {
+			scratch.items.push_back(&items[i]);
+		}
+	}
+	return &scratch;
+}
+
+Tile* TileReadView::forDrawing(TileLocation& location, bool animate) {
+	// Animations need stable frame state across draws.
+	for (size_t i = 0; animate && i < location.packedCount; ++i) {
+		const GameSprite* sprite = g_items[location.packed.ids[i]].sprite;
+		if (sprite && (sprite->frames > 1 || sprite->animator)) {
+			return location.get();
+		}
+	}
+	return const_cast<Tile*>(read(location));
 }
 
 int TileLocation::size() const {
+	if (isPacked()) {
+		return packedCount + (getHouseExits() != nullptr) + (spawnCount != 0) + (getWaypointCount() != 0);
+	}
 	if (tile) {
 		return tile->size();
 	}
-	return spawn_count + waypoint_count + (house_exits ? 1 : 0);
+	return static_cast<int>(spawnCount + getWaypointCount() + (getHouseExits() ? 1 : 0));
 }
 
 bool TileLocation::empty() const {
@@ -62,7 +199,7 @@ void TileLocation::markRenderChunkChanged(MapChunkChange change) {
 
 void TileLocation::markInstalledTileChanged(const Tile* candidate, MapChunkChange change) {
 	if (owningFloor) {
-		owningFloor->tracker.markIfInstalled(owningFloor->renderRevision, static_cast<const Tile*>(tile), candidate, change);
+		owningFloor->tracker.markIfInstalled(owningFloor->renderRevision, static_cast<const Tile*>(expandedTile()), candidate, change);
 	}
 }
 
@@ -91,15 +228,10 @@ void Floor::operator delete(void* ptr, const char*, int) noexcept {
 }
 
 Floor::Floor(int sx, int sy, int z, MapChunkRevisionTracker& tracker) :
-	tracker(tracker) {
-	sx = sx & ~3;
-	sy = sy & ~3;
-
+	tracker(tracker), origin(sx & ~3, sy & ~3, z) {
 	for (int i = 0; i < MAP_LAYERS; ++i) {
 		locs[i].owningFloor = this;
-		locs[i].position.x = sx + (i >> 2);
-		locs[i].position.y = sy + (i & 3);
-		locs[i].position.z = z;
+		locs[i].slot = static_cast<uint8_t>(i);
 	}
 }
 
@@ -263,7 +395,7 @@ Tile* QTreeNode::setTile(int x, int y, int z, Tile* newtile, MapChunkChange chan
 	const int offset_y = y & 3;
 
 	TileLocation* tmp = &f->locs[offset_x * 4 + offset_y];
-	Tile* oldtile = tmp->tile;
+	Tile* oldtile = tmp->get();
 	tmp->tile = newtile;
 	tmp->markTileReplacement(oldtile, newtile, change);
 

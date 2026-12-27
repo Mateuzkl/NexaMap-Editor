@@ -74,6 +74,23 @@ inline int BenchmarkWorkspace(const FileName& mapFile, unsigned cycles, const wx
 				std::cerr << "[audit] map contained no tiles" << std::endl;
 				return 1;
 			}
+			const auto reportStorage = [&](const char* stage) {
+				uint64_t packed = 0;
+				auto count = [&](const TileLocation* location) { packed += location->isPacked(); };
+				editor->map.forEachTileLocation(count);
+				std::cout << "[audit] stage=" << stage << ",packed_tiles=" << packed << ",tiles=" << tiles;
+#ifdef __WINDOWS__
+				PROCESS_MEMORY_COUNTERS_EX counters {};
+				if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters))) {
+					std::cout << ",private_bytes=" << counters.PrivateUsage << ",working_set_bytes=" << counters.WorkingSetSize
+							  << ",process_peak_working_set_bytes=" << counters.PeakWorkingSetSize;
+				}
+#endif
+				std::cout << std::endl;
+			};
+			if (cycle == 1) {
+				reportStorage("opened");
+			}
 			if (cycle == 1 && saveFile) {
 				const auto saveStart = Clock::now();
 				if (!editor->saveMap(*saveFile, false)) {
@@ -81,6 +98,7 @@ inline int BenchmarkWorkspace(const FileName& mapFile, unsigned cycles, const wx
 					return 1;
 				}
 				std::cout << "[audit] save_ms=" << elapsed(saveStart) << std::endl;
+				reportStorage("saved");
 			}
 			const auto closeStart = Clock::now();
 			editor.reset();
