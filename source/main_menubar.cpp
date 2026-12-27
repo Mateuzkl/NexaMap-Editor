@@ -1312,10 +1312,14 @@ namespace OnSearchForStuff {
 		bool search_writeable;
 		std::vector<std::pair<Tile*, Item*>> found;
 
-		void operator()(Map& map, Tile* tile, Item* item, long long done) {
+		static void reportProgress(const Map& map, long long done) {
 			if (done % 0x8000 == 0) {
 				g_gui.SetLoadDone(static_cast<int32_t>((unsigned int)(100 * done / map.getTileCount())));
 			}
+		}
+
+		void operator()(Map& map, Tile* tile, Item* item, long long done) {
+			reportProgress(map, done);
 			Container* container;
 			if ((search_zones && item->isGroundTile() && tile->hasZone()) || (search_unique && item->getUniqueID() > 0) || (search_action && item->getActionID() > 0) || (search_container && ((container = dynamic_cast<Container*>(item)) && container->getItemCount())) || (search_writeable && item->getText().length() > 0)) {
 				found.push_back(std::make_pair(tile, item));
@@ -2826,7 +2830,12 @@ void MainMenuBar::SearchItems(bool unique, bool action, bool container, bool wri
 	searcher.search_container = container;
 	searcher.search_writeable = writable;
 
-	foreach_ItemOnMap(g_gui.GetCurrentMap(), searcher, onSelection);
+	// Packed tiles hold plain items only: no IDs, text, contents or zones.
+	Map& map = g_gui.GetCurrentMap();
+	foreach_ItemOnMap(map, searcher, onSelection, [&map](const TileLocation&, long long done) {
+		OnSearchForStuff::Searcher::reportProgress(map, done);
+		return true;
+	});
 	searcher.sort();
 	std::vector<std::pair<Tile*, Item*>>& found = searcher.found;
 

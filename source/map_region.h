@@ -74,6 +74,15 @@ public:
 	bool isPacked() const {
 		return packedCount != 0;
 	}
+	// Lets searches rule out a packed tile without expanding it.
+	bool packedContains(uint32_t itemId) const {
+		for (size_t i = 0; i < packedCount; ++i) {
+			if (packed.ids[i] == itemId) {
+				return true;
+			}
+		}
+		return false;
+	}
 	bool hasTile() const {
 		return isPacked() || tile != nullptr;
 	}

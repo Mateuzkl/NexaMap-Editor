@@ -13,7 +13,9 @@
 #include "items.h"
 #include "main_toolbar.h"
 #include "map_backup.h"
+#include "map_diagnostics_scanner.h"
 #include "multiplayer_session.h"
+#include "replace_items_window.h"
 #include "server_workspace.h"
 #include "settings.h"
 #include "spawn_format.h"
@@ -937,6 +939,52 @@ namespace {
 		editor.addAction(action);
 	}
 
+	std::vector<std::pair<Position, std::string>> scanIssues(Map& map) {
+		MapDiagnosticsScanner scanner(map);
+		scanner.Start();
+		while (scanner.IsRunning()) {
+			scanner.Step(64);
+		}
+		std::vector<std::pair<Position, std::string>> found;
+		for (const auto& issue : scanner.GetIssues()) {
+			found.emplace_back(issue.position, issue.summary);
+		}
+		return found;
+	}
+
+	size_t countPacked(Map& map) {
+		size_t packed = 0;
+		for (MapIterator it = map.begin(); it != map.end(); ++it) {
+			packed += (*it)->isPacked();
+		}
+		return packed;
+	}
+
+	void testPackedMapScans(Map& map, const FileName& file) {
+		const size_t packed = countPacked(map);
+		const auto issues = scanIssues(map);
+		check(packed >= 2 && countPacked(map) == packed, "diagnostics must not expand a map");
+
+		auto find = [](Map& target, uint16_t id) {
+			ItemFinder finder(id);
+			foreach_ItemOnMap(target, finder, false, [&finder](const TileLocation& location, long long) { return finder.canSkipPacked(location); });
+			return finder.result.size();
+		};
+		check(find(map, STACK_ID) == 1 && countPacked(map) == packed, "a replacement search must leave other tiles compact");
+
+		Map other;
+		IOMapOTBM reader(map.getVersion());
+		check(reader.loadMap(other, file), "load a second copy for map scans");
+		const size_t before = countPacked(other);
+		const size_t matches = find(other, PLAIN_ID);
+		check(before == packed && countPacked(other) + 1 == before, "only the matching packed tile is expanded");
+		for (MapIterator it = other.begin(); it != other.end(); ++it) {
+			(*it)->get();
+		}
+		check(countPacked(other) == 0 && find(other, PLAIN_ID) == matches, "packed and expanded maps give the same matches");
+		check(!issues.empty() && scanIssues(other) == issues, "packed and expanded maps give the same diagnostics");
+	}
+
 	void testPackedTileLifecycle(const fs::path& root) {
 		const auto directory = root / "packed";
 		fs::create_directories(directory);
@@ -1024,6 +1072,7 @@ namespace {
 		check(reader.loadMap(reopened, copy) && reopened.getTileCount() == count, "reopen mixed representation");
 		check(reopened.getTile(stack)->items.size() == 2 && reopened.getTile(stack)->isPZ(), "stack survives second load");
 		check(reopened.getTile(special)->ground->getUniqueID() == 2234, "keep attributed ground");
+		testPackedMapScans(map, copy);
 
 		Floor* floor = map.getLeaf(simple.x, simple.y)->getFloor(simple.z);
 		const auto revision = floor->getRenderRevision();

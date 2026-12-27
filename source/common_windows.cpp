@@ -1648,7 +1648,8 @@ void EditTownsDialog::OnClickOK(wxCommandEvent& WXUNUSED(event)) {
 	};
 	const bool town_reference_structure_changed = town_ids_changed || town_id_remap.size() != editor.map.towns.count();
 	if (town_reference_structure_changed) {
-		foreach_ItemOnMap(editor.map, collect_depot_updates, false);
+		// Packed tiles never hold a Depot.
+		foreach_ItemOnMap(editor.map, collect_depot_updates, false, [](const TileLocation&, long long) { return true; });
 	}
 	if (depot_town_removed) {
 		g_gui.PopupDialog(this, "Error", "You cannot delete a town which still has depots associated with it. No changes were applied.", wxOK);

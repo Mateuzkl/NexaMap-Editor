@@ -103,7 +103,7 @@ public:
 						BeginFinalization();
 						break;
 					}
-					ScanTile((*(*tileIterator_))->get());
+					ScanTile(tileView_.read(**(*tileIterator_)));
 					++(*tileIterator_);
 					++processedTiles_;
 					++completedUnits;
@@ -233,11 +233,17 @@ private:
 		Done,
 	};
 
+	bool HasTile(const Position& position) const {
+		const TileLocation* location = map_.getTileL(position);
+		return location && location->hasTile();
+	}
+
 	void AddIssue(MapDiagnosticIssue issue) {
 		issues_.push_back(std::move(issue));
 	}
 
-	void ScanTile(Tile* tile) {
+	// Packed tiles are read through tileView_: keep positions, never pointers.
+	void ScanTile(const Tile* tile) {
 		if (!tile) {
 			return;
 		}
@@ -329,7 +335,7 @@ private:
 				AddItemIssue(MapDiagnosticSeverity::Error, MapDiagnosticCategory::Teleports, MapDiagnosticKind::BrokenTeleport, position, *item, "Broken teleport", "The teleport has no destination.");
 			} else if (!destination.isValid()) {
 				AddItemIssue(MapDiagnosticSeverity::Error, MapDiagnosticCategory::Teleports, MapDiagnosticKind::BrokenTeleport, position, *item, "Broken teleport destination", "Destination " + PositionText(destination) + " is outside the supported map coordinate range.");
-			} else if (!map_.getTile(destination)) {
+			} else if (!HasTile(destination)) {
 				AddItemIssue(MapDiagnosticSeverity::Error, MapDiagnosticCategory::Teleports, MapDiagnosticKind::BrokenTeleport, position, *item, "Broken teleport destination", "Destination " + PositionText(destination) + " does not contain a map tile.");
 			}
 		}
@@ -446,7 +452,7 @@ private:
 		}
 		if (anchor == Position()) {
 			AddIssue(MakeIssue(MapDiagnosticSeverity::Warning, MapDiagnosticCategory::Houses, MapDiagnosticKind::InconsistentHouse, anchor, "House has no exit", "House " + std::to_string(registryId) + " does not define an exit position."));
-		} else if (!anchor.isValid() || !map_.getTile(anchor)) {
+		} else if (!anchor.isValid() || !HasTile(anchor)) {
 			AddIssue(MakeIssue(MapDiagnosticSeverity::Error, MapDiagnosticCategory::Houses, MapDiagnosticKind::InconsistentHouse, anchor, "House exit is invalid", "House " + std::to_string(registryId) + " points to an unavailable exit tile."));
 		} else if (!map_.getTile(anchor)->hasHouseExit(registryId)) {
 			AddIssue(MakeIssue(MapDiagnosticSeverity::Error, MapDiagnosticCategory::Houses, MapDiagnosticKind::InconsistentHouse, anchor, "House exit registry is inconsistent", "The exit tile does not reference house " + std::to_string(registryId) + "."));
@@ -570,6 +576,7 @@ private:
 
 	Map& map_;
 	SessionId mapSessionId_;
+	TileReadView tileView_;
 	std::unique_ptr<MapIterator> tileIterator_;
 	std::unique_ptr<MapIterator> tileEnd_;
 	uint64_t processedTiles_ = 0;

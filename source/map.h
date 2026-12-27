@@ -305,14 +305,23 @@ private:
 	std::vector<uint32_t> uidRefCount;
 };
 
-template <typename ForeachType>
-inline void foreach_ItemOnMap(Map& map, ForeachType& foreach, bool selectedTiles) {
+// Visiting an item hands out a stable Tile*, which expands a packed tile for as
+// long as the map stays open. Scans that can rule a packed tile out from its
+// location alone return true from skipPacked(location, done) to keep it compact.
+template <typename ForeachType, typename SkipPackedType>
+inline void foreach_ItemOnMap(Map& map, ForeachType& foreach, bool selectedTiles, SkipPackedType&& skipPacked) {
 	MapIterator tileiter = map.begin();
 	const MapIterator end = map.end();
 	long long done = 0;
 
 	while (tileiter != end) {
 		++done;
+		const TileLocation& location = **tileiter;
+		// Selecting a tile expands it, so a packed one is never selected.
+		if (location.isPacked() && (skipPacked(location, done) || selectedTiles)) {
+			++tileiter;
+			continue;
+		}
 		Tile* tile = (*tileiter)->get();
 		if (selectedTiles && !tile->isSelected()) {
 			++tileiter;
@@ -351,6 +360,11 @@ inline void foreach_ItemOnMap(Map& map, ForeachType& foreach, bool selectedTiles
 		}
 		++tileiter;
 	}
+}
+
+template <typename ForeachType>
+inline void foreach_ItemOnMap(Map& map, ForeachType& foreach, bool selectedTiles) {
+	foreach_ItemOnMap(map, foreach, selectedTiles, [](const TileLocation&, long long) { return false; });
 }
 
 template <typename ForeachType>
